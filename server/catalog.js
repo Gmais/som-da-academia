@@ -63,7 +63,7 @@ function normalizar(s) {
 }
 
 // Versões que não servem para tocar na academia
-const VERSAO_RUIM = /karaok|instrumental|cover|tribute|tributo|8 ?bit|lullaby|ninar|acapella|a cappella|playback|originally performed|made famous|in the style|acoustic|ac[uú]stic|unplugged|slowed|piano version/i;
+const VERSAO_RUIM = /karaok|instrumental|cover|tribute|tributo|8 ?bit|lullaby|ninar|acapella|a cappella|playback|originally performed|made famous|in the style|acoustic|ac[uú]stic|unplugged|slowed|sped up|speed up|nightcore|mashup|piano version|live from|studio recording|\(live\b/i;
 
 function trackUtil(t) {
   return (

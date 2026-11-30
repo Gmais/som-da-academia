@@ -45,7 +45,7 @@ const ESTILOS = [
       'Katy Perry - Firework', 'Meghan Trainor - All About That Bass', 'Jason Derulo - Want to Want Me',
       'Jason Derulo - Don\'t Wanna Go Home', 'Sabrina Carpenter - Espresso', 'Sabrina Carpenter - Please Please Please',
       'Charlie Puth - Attention', "Shawn Mendes - There's Nothing Holdin' Me Back", 'Shawn Mendes - Treat You Better',
-      'Tate McRae - greedy', 'Benson Boone - Beautiful Things', 'Olivia Rodrigo - good 4 u', 'Rema - Calm Down',
+      'Tate McRae - greedy', 'Olivia Rodrigo - good 4 u', 'Rema - Calm Down',
       'Tones and I - Dance Monkey', 'Anne-Marie - 2002', 'Ava Max - Sweet but Psycho', 'Zara Larsson - Lush Life',
       'Maroon 5 - Sugar', 'Maroon 5 - Girls Like You', 'OneRepublic - I Ain\'t Worried', 'Jonas Brothers - Sucker',
       'Little Mix - Black Magic', 'Lady Gaga - Abracadabra', 'Luis Fonsi - Despacito', 'Karol G - Provenza',
