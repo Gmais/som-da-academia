@@ -72,24 +72,8 @@ const ESTILOS = [
       'Snap! - Rhythm Is a Dancer', 'Gala - Freed from Desire', 'Irene Cara - Flashdance... What a Feeling',
     ],
   },
-  {
-    id: 'sertanejo',
-    nome: 'Sertanejo',
-    idade: [0.7, 0.9, 0.9, 0.8, 0.7, 0.6],
-    sexo: { F: 1.15, M: 0.85 },
-    periodo: { manha: 1.0, tarde: 1.0, noite: 1.0 },
-    musicas: [
-      'Ana Castela - Pipoco', 'Ana Castela - Nosso Quadro', 'Jorge & Mateus - Propaganda', 'Jorge & Mateus - Os Anjos Cantam',
-      'Gusttavo Lima - Balada', 'Gusttavo Lima - Bloqueado', 'Luan Santana - Te Esperando', 'Luan Santana - Meteoro',
-      'Maiara & Maraisa - Medo Bobo', 'Simone Mendes - Erro Gostoso', 'Zé Neto & Cristiano - Notificação Preferida',
-      'Zé Neto & Cristiano - Largado às Traças', 'Michel Teló - Ai Se Eu Te Pego', 'Matheus & Kauan - Que Sorte a Nossa',
-      'Israel & Rodolffo - Batom de Cereja', 'Hugo & Guilherme - Mal Feito', 'Henrique & Juliano - Liberdade Provisória',
-      'Marília Mendonça - Todo Mundo Vai Sofrer', 'Naiara Azevedo - 50 Reais', 'Gustavo Mioto - Impressionando os Anjos',
-      'Bruno & Marrone - Dormi na Praça', 'Chitãozinho & Xororó - Evidências', 'Leonardo - Entre Tapas e Beijos',
-      'César Menotti & Fabiano - Leilão', 'Victor & Leo - Borboletas', 'Paula Fernandes - Pássaro de Fogo',
-      'Wesley Safadão - Camarote', 'Guilherme & Benuto - Haja Colírio',
-    ],
-  },
+  // Sem sertanejo: na academia não funciona (a maioria é balada/sofrência, fora do ritmo de treino,
+  // e as "mais tocadas" dos artistas, usadas como reserva, são quase sempre lentas).
   {
     id: 'brasil_pop',
     nome: 'Pop nacional, axé e pagode',

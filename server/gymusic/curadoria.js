@@ -154,6 +154,16 @@ async function curarPeriodo(ctx, periodoId, perfil, { deadline, renovadoEm = nul
   const pesos = pesosDoPeriodo(publico, periodoId);
   const metas = distribuir(ALVO_MUSICAS, pesos.map((p) => p.share));
 
+  // Estilo que saiu do catálogo (ex.: sertanejo): tira da playlist o que a curadoria colocou dele.
+  // Não vira exclusão; só não volta porque o estilo não existe mais. Fica a música tocando agora.
+  const idsEstilos = ESTILOS.map((e) => e.id);
+  const { rowCount: descontinuadas } = await query(
+    `DELETE FROM queue_items WHERE context_id = $1 AND estilo IS NOT NULL AND status IN ('pendente', 'tocada')
+     AND estilo NOT IN (${idsEstilos.map((_, i) => `$${i + 2}`).join(', ')})`,
+    [ctx.id, ...idsEstilos]
+  );
+  if (descontinuadas) await query('UPDATE player_state SET next_item_id = NULL WHERE id = 1');
+
   const { rows: ativos } = await query(
     "SELECT estilo FROM queue_items WHERE context_id = $1 AND status <> 'removida'",
     [ctx.id]
