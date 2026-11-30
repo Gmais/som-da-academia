@@ -1,6 +1,6 @@
 const express = require('express');
 const { query } = require('../db');
-const { curar } = require('../gymusic/curadoria');
+const { curar, renovar } = require('../gymusic/curadoria');
 
 const router = express.Router();
 
@@ -39,6 +39,23 @@ router.get('/reset-diario', async (req, res, next) => {
     }
 
     res.json({ ok: true, resetadas: rowCount, gymusic });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/cron/gymusic-renovacao
+// Chamado pelo Vercel Cron toda segunda às 03:30 (BRT): troca 30% das músicas de cada playlist
+// Gymusic por músicas novas, pelo perfil atual (ver renovar() em gymusic/curadoria.js).
+router.get('/gymusic-renovacao', async (req, res, next) => {
+  try {
+    const secret = process.env.CRON_SECRET;
+    if (secret && req.headers.authorization !== `Bearer ${secret}`) {
+      return res.status(401).json({ erro: 'Não autorizado.' });
+    }
+    const resultado = await renovar({ limiteMs: 50000 });
+    console.log('[gymusic-renovacao]', JSON.stringify(resultado));
+    res.json({ ok: true, ...resultado });
   } catch (err) {
     next(err);
   }

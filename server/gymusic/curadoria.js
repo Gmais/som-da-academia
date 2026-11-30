@@ -22,6 +22,8 @@ const { buscarPerfil, publicoDoPeriodo } = require('./perfil');
 const ALVO_MUSICAS = 120; // ~7 horas de música: um período inteiro sem repetir (o reset diário devolve as tocadas)
 const POR_ARTISTA_RESERVA = 2; // quando as músicas escolhidas de um estilo acabam: no máximo 2 "mais tocadas" por artista
 const CONCORRENCIA_DEEZER = 2; // o Deezer aceita ~50 buscas a cada 5 s
+const FRACAO_RENOVACAO = 0.3; // renovação semanal: troca 30% das músicas da curadoria
+const QUARENTENA_RENOVACAO_MS = 28 * 24 * 60 * 60 * 1000; // quem saiu na renovação não volta à mesma playlist por 4 semanas
 
 const chave = (artista, nome) => `${catalog.normalizar(artista)}|${catalog.normalizar(nome)}`;
 
@@ -93,7 +95,12 @@ async function bloqueios(contextId) {
      WHERE q.status = 'removida' AND c.gymusic_periodo IS NOT NULL`
   );
   const { rows: excluidas } = await query('SELECT track_id, nome, artista FROM musicas_excluidas');
-  const todas = [...daLista, ...removidas, ...excluidas];
+  // saíram desta playlist na renovação semanal há menos de 4 semanas: ainda não podem voltar
+  const { rows: quarentena } = await query(
+    'SELECT track_id, nome, artista FROM musicas_renovadas WHERE context_id = $1 AND saiu_em > $2',
+    [contextId, Date.now() - QUARENTENA_RENOVACAO_MS]
+  );
+  const todas = [...daLista, ...removidas, ...excluidas, ...quarentena];
   return {
     ids: new Set(todas.map((r) => String(r.track_id))),
     nomes: new Set(todas.map((r) => chave(r.artista, r.nome))),
@@ -142,7 +149,7 @@ async function preencherEstilo(estilo, falta, bloq, deadline) {
 }
 
 /** Completa uma playlist conforme o perfil. Devolve o resumo gravado em contexts.gymusic_info. */
-async function curarPeriodo(ctx, periodoId, perfil, { deadline }) {
+async function curarPeriodo(ctx, periodoId, perfil, { deadline, renovadoEm = null }) {
   const publico = publicoDoPeriodo(perfil, periodoId);
   const pesos = pesosDoPeriodo(publico, periodoId);
   const metas = distribuir(ALVO_MUSICAS, pesos.map((p) => p.share));
@@ -210,6 +217,8 @@ async function curarPeriodo(ctx, periodoId, perfil, { deadline }) {
     adicionadas,
     incompleta: faltou > 0,
     atualizado_em: agora,
+    // última renovação semanal (mantida entre as rodadas diárias)
+    renovado_em: renovadoEm || (ctx.gymusic_info && ctx.gymusic_info.renovado_em) || null,
   };
   await query('UPDATE contexts SET gymusic_info = $1 WHERE id = $2', [JSON.stringify(info), ctx.id]);
   return info;
@@ -261,4 +270,76 @@ async function remontar(periodo, { limiteMs = 50000 } = {}) {
   return { ...resultado, retiradas: rowCount };
 }
 
-module.exports = { curar, remontar, garantirPlaylists, pesosDoPeriodo, distribuir, ALVO_MUSICAS };
+/**
+ * Renovação semanal: em cada playlist, troca FRACAO_RENOVACAO das músicas que a curadoria colocou
+ * por músicas novas, seguindo o perfil atual. Saem primeiro as dos estilos que passaram da conta
+ * (o público mudou), depois as demais por sorteio. Não mexe na música tocando, nas adicionadas pela
+ * equipe/alunos nem nas excluídas. Quem sai fica 4 semanas sem voltar àquela playlist (quarentena),
+ * e depois pode voltar: renovação não é exclusão.
+ */
+async function renovar({ fracao = FRACAO_RENOVACAO, limiteMs = 50000, perfil = null } = {}) {
+  const deadline = Date.now() + limiteMs;
+  const ctxs = await garantirPlaylists();
+  const perfilUsado = perfil || (await buscarPerfil());
+  const resultado = { fonte: perfilUsado.fonte, motivo: perfilUsado.motivo || null, playlists: {} };
+
+  for (const p of PERIODOS) {
+    const ctx = ctxs[p.id];
+    if (Date.now() > deadline - 5000) {
+      // sem tempo: a rodada diária completa o que faltar
+      resultado.playlists[p.id] = { pulada: true, motivo: 'sem tempo nesta rodada' };
+      continue;
+    }
+    const { rows } = await query(
+      "SELECT id, track_id, nome, artista, estilo FROM queue_items WHERE context_id = $1 AND estilo IS NOT NULL AND status IN ('pendente', 'tocada')",
+      [ctx.id]
+    );
+    const quantas = Math.round(rows.length * fracao);
+
+    // quanto cada estilo passou da conta no perfil de agora
+    const pesos = pesosDoPeriodo(publicoDoPeriodo(perfilUsado, p.id), p.id);
+    const metas = distribuir(ALVO_MUSICAS, pesos.map((x) => x.share));
+    const sobra = {};
+    pesos.forEach((x, i) => {
+      sobra[x.estilo.id] = -metas[i];
+    });
+    for (const r of rows) sobra[r.estilo] = (sobra[r.estilo] || 0) + 1;
+
+    const sorteio = embaralhar(rows);
+    const saem = [];
+    for (const r of sorteio) {
+      if (saem.length >= quantas) break;
+      if (sobra[r.estilo] > 0) {
+        saem.push(r);
+        sobra[r.estilo]--;
+      }
+    }
+    for (const r of sorteio) {
+      if (saem.length >= quantas) break;
+      if (!saem.includes(r)) saem.push(r);
+    }
+
+    const agora = Date.now();
+    if (saem.length) {
+      const params = [];
+      const linhas = saem.map((r, i) => {
+        params.push(ctx.id, String(r.track_id), r.nome, r.artista, agora);
+        const b = i * 5;
+        return `($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5})`;
+      });
+      await query(
+        `INSERT INTO musicas_renovadas (context_id, track_id, nome, artista, saiu_em) VALUES ${linhas.join(', ')}
+         ON CONFLICT (context_id, track_id) DO UPDATE SET saiu_em = EXCLUDED.saiu_em`,
+        params
+      );
+      const ids = saem.map((r) => Number(r.id));
+      await query(`DELETE FROM queue_items WHERE id IN (${ids.map((_, i) => `$${i + 1}`).join(', ')})`, ids);
+      await query('UPDATE player_state SET next_item_id = NULL WHERE id = 1');
+    }
+    const info = await curarPeriodo(ctx, p.id, perfilUsado, { deadline, renovadoEm: agora });
+    resultado.playlists[p.id] = { contextId: ctx.id, nome: ctx.nome, trocadas: saem.length, ...info };
+  }
+  return resultado;
+}
+
+module.exports = { curar, remontar, renovar, garantirPlaylists, pesosDoPeriodo, distribuir, ALVO_MUSICAS, FRACAO_RENOVACAO };

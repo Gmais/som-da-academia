@@ -15,6 +15,10 @@
     {
       "path": "/api/cron/reset-diario",
       "schedule": "59 2 * * *"
+    },
+    {
+      "path": "/api/cron/gymusic-renovacao",
+      "schedule": "30 6 * * 1"
     }
   ]
 }

@@ -157,6 +157,24 @@ function ensureSchema() {
         `);
       }
 
+      // Renovação semanal das playlists Gymusic: o que saiu de cada playlist e quando
+      // (fica 4 semanas sem voltar àquela playlist). Tabela nova, separada da migração acima.
+      const { rows: renovadasMigrado } = await pool.query(
+        "SELECT 1 FROM information_schema.columns WHERE table_name = 'musicas_renovadas' AND column_name = 'saiu_em'"
+      );
+      if (renovadasMigrado.length === 0) {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS musicas_renovadas (
+            context_id INTEGER NOT NULL,
+            track_id TEXT NOT NULL,
+            nome TEXT NOT NULL,
+            artista TEXT NOT NULL,
+            saiu_em BIGINT NOT NULL,
+            PRIMARY KEY (context_id, track_id)
+          );
+        `);
+      }
+
       const { rows } = await pool.query('SELECT COUNT(*) AS n FROM contexts');
       if (Number(rows[0].n) === 0) {
         await pool.query(

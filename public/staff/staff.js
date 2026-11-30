@@ -340,10 +340,13 @@ function renderGymusicInfo(ctx) {
     ? `Perfil do GymFit (últimos ${info.dias} dias${info.visitas ? `, ${info.visitas} visitas` : ''})`
     : `GymFit indisponível, perfil padrão da academia${info.motivo ? ` — ${escapeHtml(info.motivo)}` : ''}`;
   const estilos = (info.estilos || []).filter((e) => e.pct >= 3).map((e) => `${escapeHtml(e.nome)} ${e.pct}%`).join(' · ');
+  const renovada = info.renovado_em
+    ? ` · última renovação ${new Date(info.renovado_em).toLocaleDateString('pt-BR')}`
+    : '';
   return `<div class="gymusic-info">
       <div>🎯 <strong>${fonte}:</strong> ${info.feminino_pct}% mulheres · idade mediana ${info.idade_mediana ?? '—'} anos</div>
       <div class="gymusic-info__estilos">Estilos: ${estilos}</div>
-      <div class="gymusic-info__rodape">${info.total} de ${info.alvo} músicas${info.incompleta ? ' (ainda completando: continua na próxima atualização)' : ''} · atualizada em ${quando} · todo dia à meia-noite ela se atualiza sozinha ${btn}</div>
+      <div class="gymusic-info__rodape">${info.total} de ${info.alvo} músicas${info.incompleta ? ' (ainda completando: continua na próxima atualização)' : ''} · atualizada em ${quando} · todo dia à meia-noite ela se completa sozinha e toda segunda às 03:30 troca 30% das músicas${renovada} ${btn}</div>
     </div>`;
 }
 
