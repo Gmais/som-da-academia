@@ -1,6 +1,11 @@
 const { Pool } = require('pg');
 
+// Poucas conexões por instância: no Vercel cada instância da função tem o seu pool e segura as conexões
+// mesmo parada, e o pooler do Supabase (modo sessão) aceita só 15 clientes no total. Com o padrão do pg
+// (10 por instância), poucas instâncias juntas esgotavam o banco e o painel inteiro dava erro 500.
 const pool = new Pool({
+  max: 3,
+  idleTimeoutMillis: 5000,
   connectionString: process.env.POSTGRES_URL,
   ssl: process.env.POSTGRES_URL && process.env.POSTGRES_URL.includes('localhost')
     ? false
