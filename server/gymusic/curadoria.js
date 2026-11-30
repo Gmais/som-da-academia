@@ -242,4 +242,23 @@ async function curar({ periodos = PERIODOS.map((p) => p.id), limiteMs = 45000, p
   return resultado;
 }
 
-module.exports = { curar, garantirPlaylists, pesosDoPeriodo, distribuir, ALVO_MUSICAS };
+/**
+ * Remonta uma playlist do zero pelo perfil atual: tira só as músicas que a curadoria colocou
+ * (pendentes ou já tocadas) e monta de novo. Ficam: a música tocando agora, as adicionadas pela
+ * equipe ou pelos alunos (sem estilo) e as excluídas (continuam bloqueadas para sempre).
+ * As retiradas NÃO viram excluídas: se combinarem com o perfil, podem voltar.
+ */
+async function remontar(periodo, { limiteMs = 50000 } = {}) {
+  const ctxs = await garantirPlaylists();
+  const ctx = ctxs[periodo];
+  const { rowCount } = await query(
+    "DELETE FROM queue_items WHERE context_id = $1 AND estilo IS NOT NULL AND status IN ('pendente', 'tocada')",
+    [ctx.id]
+  );
+  // a "próxima" guardada no modo aleatório pode ter sido uma das retiradas
+  await query('UPDATE player_state SET next_item_id = NULL WHERE id = 1');
+  const resultado = await curar({ periodos: [periodo], limiteMs });
+  return { ...resultado, retiradas: rowCount };
+}
+
+module.exports = { curar, remontar, garantirPlaylists, pesosDoPeriodo, distribuir, ALVO_MUSICAS };

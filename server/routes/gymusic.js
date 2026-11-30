@@ -1,6 +1,6 @@
 const express = require('express');
 const { query } = require('../db');
-const { curar, garantirPlaylists } = require('../gymusic/curadoria');
+const { curar, remontar, garantirPlaylists } = require('../gymusic/curadoria');
 const { PERIODOS, periodoAgora } = require('../gymusic/periodos');
 
 const router = express.Router();
@@ -32,6 +32,20 @@ router.post('/atualizar', async (req, res, next) => {
     }
     const resultado = await curar({ periodos: periodo ? [periodo] : undefined, limiteMs: 50000 });
     res.json({ ok: true, ...resultado });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/gymusic/remontar  body { periodo: 'manha'|'tarde'|'noite' }
+// Remonta a playlist do zero pelo perfil atual (ver remontar() em gymusic/curadoria.js).
+router.post('/remontar', async (req, res, next) => {
+  try {
+    const periodo = req.body && req.body.periodo;
+    if (!PERIODOS.some((p) => p.id === periodo)) {
+      return res.status(400).json({ erro: 'Informe o período: manha, tarde ou noite.' });
+    }
+    res.json({ ok: true, ...(await remontar(periodo)) });
   } catch (err) {
     next(err);
   }
