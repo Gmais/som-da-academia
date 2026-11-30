@@ -17,7 +17,8 @@
  *    o dobro do que o estilo ocupa na playlist.
  *
  * Fora do catálogo de propósito: sertanejo e pagode romântico (baladas e "sofrência", fora do
- * ritmo de treino).
+ * ritmo de treino) e o pagodão/funk de carnaval (Lepo Lepo, Rebolation, Loka, Cerol na Mão...),
+ * que a equipe considera ruim para treino.
  */
 
 const FAIXAS = ['ate_20', '21_30', '31_40', '41_50', '51_60', 'acima_60'];
@@ -134,13 +135,13 @@ const ESTILOS = [
   {
     id: 'brasil_pop',
     nome: 'Axé e pop nacional dançante',
-    idade: [0.6, 0.8, 0.85, 0.8, 0.7, 0.6],
+    idade: [0.3, 0.4, 0.45, 0.4, 0.35, 0.3],
     sexo: { F: 1.1, M: 0.9 },
     periodo: { manha: 1.0, tarde: 1.1, noite: 0.9 },
     reserva: false,
     musicas: [
-      'Anitta - Show das Poderosas', 'Anitta - Bang', 'Anitta - Vai Malandra', 'Anitta - Medicina', 'Anitta - Envolver',
-      'Anitta - Paradinha', 'Anitta - Girl from Rio', 'Anitta - Movimento da Sanfoninha', 'Anitta - Downtown',
+      'Anitta - Show das Poderosas', 'Anitta - Bang', 'Anitta - Envolver', 'Anitta - Medicina',
+      'Anitta - Girl from Rio', 'Anitta - Downtown',
       'Ivete Sangalo - Sorte Grande', 'Ivete Sangalo - Festa', 'Ivete Sangalo - Macetando',
       'Ivete Sangalo - Abalou', 'Ivete Sangalo - Dançando', 'Ivete Sangalo - Tempo de Alegria',
       'Claudia Leitte - Largadinho', 'Claudia Leitte - Exttravasa', 'Claudia Leitte - Beijar na Boca',
@@ -148,15 +149,10 @@ const ESTILOS = [
       'Daniela Mercury - O Canto da Cidade', 'Daniela Mercury - Rapunzel', 'Daniela Mercury - É Terreiro',
       'Banda Eva - Eva', 'Netinho - Milla', 'Netinho - Fim de Semana', 'Chiclete com Banana - Camaleão',
       'Asa de Águia - Dança do Vampiro', 'Babado Novo - Safado, Cachorro, Sem-Vergonha', 'Babado Novo - Bola de Sabão',
-      'Olodum - Madagascar Olodum', 'Léo Santana - Contatinho', 'Léo Santana - Zona de Perigo', 'Psirico - Lepo Lepo',
-      'Parangolé - Rebolation', 'Parangolé - Perna Bamba', 'É o Tchan - Pau que Nasce Torto',
-      'É o Tchan - Na Boquinha da Garrafa', 'Ludmilla - Favela Chegou', 'Ludmilla - Cheguei', 'Ludmilla - Rainha da Favela',
-      'Pabllo Vittar - K.O.', 'Pabllo Vittar - Corpo Sensual', 'Pabllo Vittar - Parabéns', 'Pabllo Vittar - Disk Me',
-      'Pabllo Vittar - Todo Dia', 'Gloria Groove - Bonekinha', 'Gloria Groove - A Queda', 'Gloria Groove - Vermelho',
-      'Gloria Groove - Radar', 'IZA - Pesadão', 'IZA - Dona de Mim', 'Luísa Sonza - Modo Turbo', 'Luísa Sonza - Braba',
-      'Kevinho - Olha a Explosão', 'Kevinho - Encaixa', 'Jojo Todynho - Que Tiro Foi Esse', 'Simone & Simaria - Loka',
-      'Kelly Key - Baba', 'Bonde do Tigrão - Cerol na Mão', 'MC Fioti - Bum Bum Tam Tam', 'Rouge - Ragatanga',
-      'Rouge - Brilha la Luna', 'Pedro Sampaio - Dançarina',
+      'Olodum - Madagascar Olodum',
+      'Pabllo Vittar - K.O.', 'Pabllo Vittar - Parabéns', 'Pabllo Vittar - Disk Me',
+      'Gloria Groove - A Queda', 'Gloria Groove - Vermelho', 'Gloria Groove - Radar',
+      'IZA - Dona de Mim', 'Luísa Sonza - Modo Turbo', 'Luísa Sonza - Braba',
     ],
   },
   {
