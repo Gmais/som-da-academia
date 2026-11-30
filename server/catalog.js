@@ -63,7 +63,7 @@ function normalizar(s) {
 }
 
 // Versões que não servem para tocar na academia
-const VERSAO_RUIM = /karaok|instrumental|cover|tribute|tributo|8 ?bit|lullaby|ninar|acapella|a cappella|playback|originally performed|made famous|in the style/i;
+const VERSAO_RUIM = /karaok|instrumental|cover|tribute|tributo|8 ?bit|lullaby|ninar|acapella|a cappella|playback|originally performed|made famous|in the style|acoustic|ac[uú]stic|unplugged|slowed|piano version/i;
 
 function trackUtil(t) {
   return (
@@ -129,7 +129,9 @@ async function artistTopTracks(artista, limit = 15) {
   if (!alvo) return [];
   const top = new URL(`https://api.deezer.com/artist/${alvo.id}/top`);
   top.searchParams.set('limit', String(limit));
-  const itens = ((await fetchDeezer(top)).data || []).filter(trackUtil);
+  // só as músicas do próprio artista: o "top" do Deezer traz participações em que ele é o convidado
+  // (faixas de outro artista que só citam o nome), que não são do estilo que se quer
+  const itens = ((await fetchDeezer(top)).data || []).filter((t) => trackUtil(t) && mesmoArtista(artista, t.artist && t.artist.name));
   return itens.map(mapTrack);
 }
 

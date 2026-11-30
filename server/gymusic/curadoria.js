@@ -127,8 +127,9 @@ async function preencherEstilo(estilo, falta, bloq, deadline) {
     }
   }
 
-  if (novos.length < falta) {
-    // Reserva: as mais tocadas dos mesmos artistas
+  if (novos.length < falta && estilo.reserva) {
+    // Reserva: as mais tocadas dos mesmos artistas (só nos estilos em que isso funciona; nos outros
+    // viriam as baladas, e é melhor a playlist ficar com menos músicas do que com as erradas)
     const artistas = embaralhar([...new Set(estilo.musicas.map((s) => separarSemente(s).artista))]);
     for (const artista of artistas) {
       if (novos.length >= falta || Date.now() > deadline) break;
