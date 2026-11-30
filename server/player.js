@@ -14,6 +14,7 @@
  */
 const { query } = require('./db');
 const { spotifyApi, resolveTrackUri } = require('./spotifyAuth');
+const { periodoAgora } = require('./gymusic/periodos');
 
 const OFFLINE_APOS_MS = 45 * 1000; // sem sinal do player oficial há mais que isso = offline
 const RETOMAR_SE_TOCAVA_HA_MS = 2 * 60 * 1000; // troca/recarga do oficial: continua a música se tocava há pouco
@@ -80,6 +81,26 @@ function itemView(r) {
 
 // ---------- Próxima música ----------
 
+/**
+ * De qual lista vem a próxima música. Tocando uma playlist Gymusic (Manhã/Tarde/Noite) e o
+ * período mudou, a próxima vem da playlist do período novo — se ela tiver música na fila.
+ * Qualquer outra lista continua nela mesma.
+ */
+async function contextoDaVez(contextId, now = new Date()) {
+  const { rows } = await query('SELECT gymusic_periodo FROM contexts WHERE id = $1', [contextId]);
+  const periodo = rows[0] && rows[0].gymusic_periodo;
+  if (!periodo) return contextId;
+  const agora = periodoAgora(now);
+  if (agora === periodo) return contextId;
+  const { rows: alvo } = await query('SELECT id FROM contexts WHERE gymusic_periodo = $1 LIMIT 1', [agora]);
+  if (!alvo[0]) return contextId;
+  const { rows: fila } = await query(
+    "SELECT id FROM queue_items WHERE context_id = $1 AND status = 'pendente' LIMIT 1",
+    [alvo[0].id]
+  );
+  return fila[0] ? alvo[0].id : contextId;
+}
+
 async function validPending(id, contextId) {
   const { rows } = await query(
     "SELECT * FROM queue_items WHERE id = $1 AND context_id = $2 AND status = 'pendente'",
@@ -141,7 +162,7 @@ async function getView() {
   const now = Date.now();
   const state = await getState();
   const current = await getCurrentItem();
-  const next = current ? await pickNextItem(current.context_id) : null;
+  const next = current ? await pickNextItem(await contextoDaVez(current.context_id)) : null;
   const online = isOnline(state, now);
 
   return {
@@ -398,8 +419,9 @@ async function playNextAfter(current, { revertTo = null } = {}) {
   const puladas = [];
   const exclude = [current.id];
   try {
+    const contextId = await contextoDaVez(current.context_id);
     for (let i = 0; i < MAX_PULOS_POR_AVANCO; i++) {
-      const next = await pickNextItem(current.context_id, { exclude });
+      const next = await pickNextItem(contextId, { exclude });
       if (!next) break;
       try {
         await startItem(next);
@@ -457,7 +479,7 @@ async function trackEnded(itemId, { early = false } = {}) {
   if (!current || current.id !== Number(itemId)) return { ok: true, ignorado: true };
   if (Date.now() - num(current.atualizado_em) < IGNORAR_FIM_NOS_PRIMEIROS_MS) return { ok: true, ignorado: true };
   if (early) {
-    const next = await pickNextItem(current.context_id);
+    const next = await pickNextItem(await contextoDaVez(current.context_id));
     if (!next) return { ok: true, ignorado: true, semProxima: true };
   }
   const claim = await claimCurrent(current);
@@ -560,5 +582,5 @@ module.exports = {
   setVolume,
   stopIfPlayingInContext,
   // expostos para testes
-  _internals: { pickNextItem, currentPositionMs, isOnline },
+  _internals: { pickNextItem, currentPositionMs, isOnline, contextoDaVez },
 };

@@ -239,13 +239,27 @@ router.delete('/context/:contextId', async (req, res, next) => {
     const contextId = parseId(req.params.contextId);
     if (!contextId) return res.status(400).json({ erro: 'ID de lista inválido.' });
 
-    const { rows: contextRows } = await query('SELECT id FROM contexts WHERE id = $1', [contextId]);
+    const { rows: contextRows } = await query('SELECT id, gymusic_periodo FROM contexts WHERE id = $1', [contextId]);
     if (!contextRows[0]) return res.status(404).json({ erro: 'Lista não encontrada.' });
 
     await player.stopIfPlayingInContext(contextId);
     await query('UPDATE player_state SET next_item_id = NULL WHERE id = 1');
 
-    const { rows: deleted } = await query('DELETE FROM queue_items WHERE context_id = $1 RETURNING status', [contextId]);
+    const { rows: deleted } = await query(
+      'DELETE FROM queue_items WHERE context_id = $1 RETURNING status, track_id, nome, artista',
+      [contextId]
+    );
+    // Playlist Gymusic: a curadoria completa a lista todo dia, então guarda o que foi excluído
+    // para nunca trazer de volta (excluir é para sempre).
+    if (contextRows[0].gymusic_periodo) {
+      const agora = Date.now();
+      for (const r of deleted) {
+        await query(
+          'INSERT INTO musicas_excluidas (track_id, nome, artista, excluida_em) VALUES ($1, $2, $3, $4) ON CONFLICT (track_id) DO NOTHING',
+          [String(r.track_id), r.nome, r.artista, agora]
+        );
+      }
+    }
     // linhas 'removida' já estavam fora da lista: só limpa o lixo, não conta como música excluída agora
     const excluidas = deleted.filter((r) => r.status !== 'removida').length;
 

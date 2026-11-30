@@ -125,6 +125,33 @@ function ensureSchema() {
       }
       await pool.query('INSERT INTO player_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING');
 
+      // Playlists Gymusic (Manhã/Tarde/Noite, montadas pelo perfil do GymFit), aditivo e idempotente:
+      //  - contexts.gymusic_periodo: 'manha' | 'tarde' | 'noite' nas três playlists (NULL nas outras listas)
+      //  - contexts.gymusic_info: resumo da última curadoria (perfil usado, estilos, quando)
+      //  - queue_items.estilo: estilo da curadoria de cada música (NULL = adicionada pela equipe/aluno)
+      //  - musicas_excluidas: o que foi apagado com "Excluir todas as músicas" de uma playlist Gymusic
+      //    (a linha some da fila, mas a curadoria nunca pode trazê-la de volta)
+      const { rows: gymusicMigrado } = await pool.query(`
+        SELECT table_name, column_name FROM information_schema.columns
+        WHERE (table_name = 'contexts' AND column_name IN ('gymusic_periodo', 'gymusic_info'))
+           OR (table_name = 'queue_items' AND column_name = 'estilo')
+           OR (table_name = 'musicas_excluidas' AND column_name = 'track_id')
+      `);
+      if (gymusicMigrado.length < 4) {
+        await pool.query(`
+          ALTER TABLE contexts ADD COLUMN IF NOT EXISTS gymusic_periodo TEXT;
+          ALTER TABLE contexts ADD COLUMN IF NOT EXISTS gymusic_info JSONB;
+          ALTER TABLE queue_items ADD COLUMN IF NOT EXISTS estilo TEXT;
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_contexts_gymusic_periodo ON contexts(gymusic_periodo);
+          CREATE TABLE IF NOT EXISTS musicas_excluidas (
+            track_id TEXT PRIMARY KEY,
+            nome TEXT NOT NULL,
+            artista TEXT NOT NULL,
+            excluida_em BIGINT NOT NULL
+          );
+        `);
+      }
+
       const { rows } = await pool.query('SELECT COUNT(*) AS n FROM contexts');
       if (Number(rows[0].n) === 0) {
         await pool.query(

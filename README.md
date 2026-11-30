@@ -30,6 +30,17 @@ O som é tocado pelo Spotify da academia (conta **Premium** conectada em "Conect
 - À meia-noite (23:59, horário de Brasília) um cron devolve à fila as músicas já tocadas (`/api/cron/reset-diario`). Músicas **excluídas** (botão "Remover", "✕" ou "Excluir todas as músicas") não voltam: excluir é para sempre. Defina `CRON_SECRET` para que só o Vercel Cron consiga disparar.
 - "Excluir todas as músicas" (no cabeçalho de cada lista) apaga de uma vez todas as músicas daquela lista; se a que está tocando for dela, o som para.
 
+## Playlists Gymusic (Manhã, Tarde e Noite)
+
+Três listas fixas, **Playlist Gymusic Manhã** (00:00–11:59), **Tarde** (12:00–17:59) e **Noite** (18:00–23:59), montadas pelo perfil de quem treina em cada período.
+
+- **Perfil**: vem do GymFit (`GET /integrations/gymusic/perfil`, só números agregados dos últimos 60 dias: % de mulheres e homens e faixas de idade de quem passou na catraca em cada período). Sem a integração, ou com o GymFit fora do ar, usa o perfil padrão da academia (62% mulheres, a maioria acima de 30 anos) e o painel avisa.
+- **Curadoria** (`server/gymusic/`): o catálogo `estilos.js` tem 9 estilos (pop atual, pop/dance anos 2000, flashback 70-90, sertanejo, pop nacional/axé/pagode, clássicos brasileiros, eletrônica, rock, hip-hop/energia), cada um com músicas animadas escolhidas a dedo e uma afinidade por faixa etária, sexo e período. O perfil decide a parte de cada estilo nas 120 músicas da playlist. Cada música é procurada no Deezer (nada explícito, karaokê ou cover); se as escolhidas de um estilo acabarem, entram as mais tocadas dos mesmos artistas.
+- **Gestão**: todo dia, junto com o reset das 23:59, o perfil é relido e cada playlist é **completada** até 120 músicas. Nada é apagado: as músicas que a equipe adicionou ficam. Música excluída de uma playlist Gymusic (✕, "Remover" ou "Excluir todas as músicas") nunca mais entra em nenhuma das três. Para mexer na hora, há o botão **Atualizar pelo perfil** dentro de cada playlist (até 1 minuto).
+- **Troca de período**: tocando uma playlist Gymusic, quando o período muda (12:00 e 18:00) o Auto-DJ passa para a playlist do novo período (se ela tiver música na fila). As outras listas nunca trocam sozinhas.
+- As três podem ser renomeadas, mas não excluídas (são mantidas pelo sistema).
+- Variáveis: `GYMFIT_API_KEY` (a mesma `GYMUSIC_API_KEY` do GymFit) e, opcional, `GYMFIT_API_URL` (padrão `https://gymfit-api-ten.vercel.app`).
+
 ## Estrutura do projeto
 
 ```
@@ -44,12 +55,14 @@ server/
   spotifyAuth.js    login OAuth do Spotify, tokens, busca da música no Spotify, chamadas à Web API
   player.js         núcleo do Player Oficial: quem toca, tocar/pular/pausar/volume, próxima música
   util.js           helpers (concorrência limitada)
+  gymusic/          playlists Gymusic: períodos, perfil (GymFit), catálogo de estilos e curadoria
   routes/
     contexts.js     listar/criar/editar/excluir/reordenar listas, modo aleatório
     queue.js        listar fila, criar sugestão (com guardrails), staff atualiza status
     player.js       /api/player: estado, controle remoto e posse do Player Oficial
     spotifyAuth.js  conectar conta, token do SDK, criar playlist, importação em massa
-    cron.js         reset diário da fila
+    cron.js         reset diário da fila (e curadoria das playlists Gymusic)
+    gymusic.js      /api/gymusic: estado das playlists Gymusic e "Atualizar pelo perfil"
     search.js       proxy de busca pro frontend do aluno
     qrcode.js       gera o QR code em SVG
 public/

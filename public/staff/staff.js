@@ -165,6 +165,7 @@ let snap = null;            // último GET /api/player + quando chegou (performa
 let lastQueue = null;       // último GET /api/queue
 let viewingContextId = null; // null = lista padrão (Pedidos de Alunos)
 
+const curatingContexts = new Set(); // playlists Gymusic com "Atualizar pelo perfil" em andamento
 const clearingContexts = new Set(); // listas cujo "Excluir todas" está em andamento
 
 // ------------------------------------------------------- estado do player
@@ -326,11 +327,31 @@ function renderTrackRow(item) {
   `;
 }
 
+// Quadro das playlists Gymusic: o perfil do período que montou a lista e o botão para atualizar.
+function renderGymusicInfo(ctx) {
+  const info = ctx.gymusic_info;
+  const curating = curatingContexts.has(ctx.id);
+  const btn = `<button class="btn btn--ghost" data-gymusic-update="${escapeHtml(ctx.gymusic_periodo)}" data-ctx="${ctx.id}" ${curating ? 'disabled' : ''} title="Lê o perfil de quem treina neste período no GymFit e completa a playlist (nada é apagado; música excluída não volta)">${curating ? 'Atualizando… (até 1 min)' : 'Atualizar pelo perfil'}</button>`;
+  if (!info) {
+    return `<div class="gymusic-info"><div>🎯 Playlist montada automaticamente pelo perfil de quem treina neste período (GymFit). Ainda não foi montada.</div>${btn}</div>`;
+  }
+  const quando = new Date(info.atualizado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  const fonte = info.fonte === 'gymfit'
+    ? `Perfil do GymFit (últimos ${info.dias} dias${info.visitas ? `, ${info.visitas} visitas` : ''})`
+    : `GymFit indisponível, perfil padrão da academia${info.motivo ? ` — ${escapeHtml(info.motivo)}` : ''}`;
+  const estilos = (info.estilos || []).filter((e) => e.pct >= 3).map((e) => `${escapeHtml(e.nome)} ${e.pct}%`).join(' · ');
+  return `<div class="gymusic-info">
+      <div>🎯 <strong>${fonte}:</strong> ${info.feminino_pct}% mulheres · idade mediana ${info.idade_mediana ?? '—'} anos</div>
+      <div class="gymusic-info__estilos">Estilos: ${estilos}</div>
+      <div class="gymusic-info__rodape">${info.total} de ${info.alvo} músicas${info.incompleta ? ' (ainda completando: continua na próxima atualização)' : ''} · atualizada em ${quando} · todo dia à meia-noite ela se atualiza sozinha ${btn}</div>
+    </div>`;
+}
+
 let stripsSig = '';
 function renderStrips(force) {
   const data = lastQueue;
   if (!data) return;
-  const sig = JSON.stringify([data, [...clearingContexts]]);
+  const sig = JSON.stringify([data, [...clearingContexts], [...curatingContexts]]);
   if (!force && sig === stripsSig) return;
   stripsSig = sig;
 
@@ -345,6 +366,7 @@ function renderStrips(force) {
 
       const body = isViewing
         ? `<div class="strip__body" data-body>
+             ${ctx.gymusic_periodo ? renderGymusicInfo(ctx) : ''}
              ${data.items.length ? data.items.map(renderTrackRow).join('') : '<div class="empty-row">Nenhuma música na fila ainda.' + (isActiveContext ? ' Compartilhe o QR code com os alunos.' : '') + '</div>'}
            </div>`
         : '<div class="strip__body" hidden></div>';
@@ -352,7 +374,7 @@ function renderStrips(force) {
       return `
         <div class="strip ${isActiveContext ? 'strip--active' : ''}" style="--strip-color:${escapeHtml(ctx.cor)}" data-context-id="${ctx.id}">
           <div class="strip__header" data-toggle="${ctx.id}">
-            <span class="strip__name">${escapeHtml(ctx.nome)}</span>
+            <span class="strip__name">${escapeHtml(ctx.nome)}${ctx.gymusic_periodo ? ' <span class="gymusic-badge" title="Montada pelo perfil do período (GymFit). Na virada do período, o Auto-DJ passa para a playlist do novo período.">🎯 ' + escapeHtml(ctx.hora_inicio) + '–' + escapeHtml(ctx.hora_fim) + '</span>' : ''}</span>
             <span class="strip__meta">
               <span class="level">${levelDots(ctx.naFila)}</span>
               <span class="strip__count">${ctx.naFila} na fila</span>
@@ -405,12 +427,13 @@ function renderContextEditor(contexts) {
   contextEditor.innerHTML = contexts
     .map((ctx) => {
       const fixa = ctx.nome === NOME_LISTA_PEDIDOS;
+      const gymusic = Boolean(ctx.gymusic_periodo); // playlist Gymusic: pode renomear, não pode excluir
       return `
       <div class="ctx-edit-row" data-ctx-id="${ctx.id}" style="display:flex; gap:4px; align-items:center;">
         <button class="btn btn--ghost" data-move-context="-1" title="Subir" style="padding: 4px; margin: 0; min-height: 0;">▲</button>
         <button class="btn btn--ghost" data-move-context="1" title="Descer" style="padding: 4px; margin: 0; min-height: 0;">▼</button>
         <input type="text" value="${escapeHtml(ctx.nome)}" data-field="nome" style="flex:1" ${fixa ? 'readonly title="Lista fixa: recebe os pedidos do QR code"' : ''} />
-        ${fixa ? '<span style="width:30px"></span>' : `<button class="btn btn--danger" data-delete-context="${ctx.id}" title="Excluir contexto" style="padding: 4px 8px; margin: 0;">✕</button>`}
+        ${fixa || gymusic ? '<span style="width:30px"></span>' : `<button class="btn btn--danger" data-delete-context="${ctx.id}" title="Excluir contexto" style="padding: 4px 8px; margin: 0;">✕</button>`}
       </div>`;
     })
     .join('');
@@ -489,6 +512,27 @@ strips.addEventListener('click', async (e) => {
       toast(n ? `${n} ${n === 1 ? 'música excluída' : 'músicas excluídas'} de "${nome}".` : `"${nome}" já estava vazia.`);
     } else {
       toast(r.data.erro || 'Não foi possível excluir as músicas.', 'erro');
+    }
+    await refreshAll();
+    renderStrips(true);
+    return;
+  }
+
+  const gymusicBtn = e.target.closest('[data-gymusic-update]');
+  if (gymusicBtn) {
+    if (gymusicBtn.disabled) return;
+    const contextId = Number(gymusicBtn.dataset.ctx);
+    curatingContexts.add(contextId);
+    renderStrips(true);
+    const r = await api('POST', '/api/gymusic/atualizar', { periodo: gymusicBtn.dataset.gymusicUpdate });
+    curatingContexts.delete(contextId);
+    if (r.ok) {
+      const p = r.data.playlists && r.data.playlists[gymusicBtn.dataset.gymusicUpdate];
+      const n = p && p.adicionadas ? p.adicionadas : 0;
+      toast(n ? `${n} ${n === 1 ? 'música nova entrou' : 'músicas novas entraram'} pelo perfil do período.` : 'A playlist já estava completa para o perfil atual.');
+      if (r.data.fonte !== 'gymfit') toast('GymFit indisponível: usei o perfil padrão da academia.', 'erro');
+    } else {
+      toast(r.data.erro || 'Não foi possível atualizar a playlist.', 'erro');
     }
     await refreshAll();
     renderStrips(true);

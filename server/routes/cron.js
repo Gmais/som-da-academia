@@ -1,5 +1,6 @@
 const express = require('express');
 const { query } = require('../db');
+const { curar } = require('../gymusic/curadoria');
 
 const router = express.Router();
 
@@ -25,7 +26,19 @@ router.get('/reset-diario', async (req, res, next) => {
     await query('UPDATE player_state SET next_item_id = NULL WHERE id = 1');
 
     console.log(`[reset-diario] ${rowCount} músicas voltaram para a fila (pendente).`);
-    res.json({ ok: true, resetadas: rowCount });
+
+    // Depois do reset: as playlists Gymusic leem o perfil atualizado no GymFit e completam o que falta
+    // (músicas excluídas no dia, perfil que mudou). Uma falha aqui não desfaz o reset.
+    let gymusic = null;
+    try {
+      gymusic = await curar({ limiteMs: 45000 });
+      console.log('[reset-diario] playlists Gymusic:', JSON.stringify(gymusic));
+    } catch (err) {
+      console.error('[reset-diario] curadoria Gymusic falhou:', err);
+      gymusic = { erro: err.message };
+    }
+
+    res.json({ ok: true, resetadas: rowCount, gymusic });
   } catch (err) {
     next(err);
   }
