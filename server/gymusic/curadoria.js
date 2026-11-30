@@ -61,17 +61,22 @@ function distribuir(total, fracoes) {
   return base;
 }
 
-/** Cria as três playlists que ainda não existem e devolve { manha: ctx, tarde: ctx, noite: ctx }. */
+/**
+ * Cria as três playlists que ainda não existem e devolve { manha: ctx, tarde: ctx, noite: ctx }.
+ * Nascem no topo das listas (Manhã, Tarde, Noite); depois a equipe pode reordenar à vontade.
+ */
 async function garantirPlaylists() {
   const out = {};
-  for (const p of PERIODOS) {
+  for (const [i, p] of PERIODOS.entries()) {
     let { rows } = await query('SELECT * FROM contexts WHERE gymusic_periodo = $1 ORDER BY id ASC LIMIT 1', [p.id]);
     if (!rows[0]) {
-      const { rows: maxRows } = await query('SELECT COALESCE(MAX(ordem), 0) AS max_ordem FROM contexts');
+      const { rows: minRows } = await query(
+        'SELECT COALESCE(MIN(ordem), 0) AS min_ordem FROM contexts WHERE gymusic_periodo IS NULL'
+      );
       await query(
         `INSERT INTO contexts (nome, hora_inicio, hora_fim, cor, ordem, aleatorio, gymusic_periodo)
          VALUES ($1, $2, $3, $4, $5, TRUE, $6) ON CONFLICT (gymusic_periodo) DO NOTHING`,
-        [p.nome, p.inicio, p.fim, p.cor, Number(maxRows[0].max_ordem) + 1, p.id]
+        [p.nome, p.inicio, p.fim, p.cor, Number(minRows[0].min_ordem) - PERIODOS.length + i, p.id]
       );
       ({ rows } = await query('SELECT * FROM contexts WHERE gymusic_periodo = $1 ORDER BY id ASC LIMIT 1', [p.id]));
     }

@@ -86,19 +86,34 @@ function itemView(r) {
  * período mudou, a próxima vem da playlist do período novo — se ela tiver música na fila.
  * Qualquer outra lista continua nela mesma.
  */
+// Quais listas são playlists Gymusic muda quase nunca; guardado por 1 min para o /api/player
+// (pesquisado a cada segundo por todas as telas) não gastar uma consulta a mais no banco.
+const CACHE_GYMUSIC_MS = 60 * 1000;
+let cacheGymusic = { em: 0, porContexto: new Map(), porPeriodo: new Map() };
+async function playlistsGymusic() {
+  if (Date.now() - cacheGymusic.em < CACHE_GYMUSIC_MS) return cacheGymusic;
+  const { rows } = await query('SELECT id, gymusic_periodo FROM contexts WHERE gymusic_periodo IS NOT NULL');
+  cacheGymusic = {
+    em: Date.now(),
+    porContexto: new Map(rows.map((r) => [r.id, r.gymusic_periodo])),
+    porPeriodo: new Map(rows.map((r) => [r.gymusic_periodo, r.id])),
+  };
+  return cacheGymusic;
+}
+
 async function contextoDaVez(contextId, now = new Date()) {
-  const { rows } = await query('SELECT gymusic_periodo FROM contexts WHERE id = $1', [contextId]);
-  const periodo = rows[0] && rows[0].gymusic_periodo;
+  const { porContexto, porPeriodo } = await playlistsGymusic();
+  const periodo = porContexto.get(Number(contextId));
   if (!periodo) return contextId;
   const agora = periodoAgora(now);
   if (agora === periodo) return contextId;
-  const { rows: alvo } = await query('SELECT id FROM contexts WHERE gymusic_periodo = $1 LIMIT 1', [agora]);
-  if (!alvo[0]) return contextId;
+  const alvo = porPeriodo.get(agora);
+  if (!alvo) return contextId;
   const { rows: fila } = await query(
     "SELECT id FROM queue_items WHERE context_id = $1 AND status = 'pendente' LIMIT 1",
-    [alvo[0].id]
+    [alvo]
   );
-  return fila[0] ? alvo[0].id : contextId;
+  return fila[0] ? alvo : contextId;
 }
 
 async function validPending(id, contextId) {
