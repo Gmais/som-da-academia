@@ -169,17 +169,23 @@ async function curarPeriodo(ctx, periodoId, perfil, { deadline }) {
   const novos = [];
   for (let k = 0; resultados.some((r) => r[k]); k++) for (const r of resultados) if (r[k]) novos.push(r[k]);
 
+  // Um INSERT só, com todas as linhas: o banco (pooler do Supabase) aceita poucas conexões ao mesmo
+  // tempo, divididas com as telas do painel; gravar em paralelo estourava o limite e perdia músicas.
   const agora = Date.now();
-  const gravacoes = await mapLimit(novos, 5, (t, i) =>
-    query(
+  if (novos.length) {
+    const params = [];
+    const linhas = novos.map((t, i) => {
+      params.push(ctx.id, t.trackId, t.nome, t.artista, t.capaUrl, t.duracaoMs, agora + i, t.estilo);
+      const b = i * 8;
+      return `($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5}, $${b + 6}, 'pendente', $${b + 7}, $${b + 7}, $${b + 8})`;
+    });
+    await query(
       `INSERT INTO queue_items (context_id, track_id, nome, artista, capa_url, duracao_ms, status, criado_em, atualizado_em, estilo)
-       VALUES ($1, $2, $3, $4, $5, $6, 'pendente', $7, $7, $8)`,
-      [ctx.id, t.trackId, t.nome, t.artista, t.capaUrl, t.duracaoMs, agora + i, t.estilo]
-    )
-  );
-  const falhas = gravacoes.filter((g) => !g.ok);
-  if (falhas.length) console.error(`[gymusic] ${falhas.length} músicas não foram gravadas:`, falhas[0].erro);
-  const adicionadas = novos.length - falhas.length;
+       VALUES ${linhas.join(', ')}`,
+      params
+    );
+  }
+  const adicionadas = novos.length;
 
   const faltou = faltas.reduce((s, x) => s + x, 0) - adicionadas;
   const info = {
