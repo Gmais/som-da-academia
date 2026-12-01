@@ -18,7 +18,8 @@
  *
  * Fora do catálogo de propósito: sertanejo e pagode romântico (baladas e "sofrência", fora do
  * ritmo de treino) e o pagodão/funk de carnaval (Lepo Lepo, Rebolation, Loka, Cerol na Mão...),
- * que a equipe considera ruim para treino. Axé e pagode também ficam de fora: ver ARTISTAS_FORA, no fim.
+ * que a equipe considera ruim para treino. Axé, pagode e alguns cantores de pop nacional também ficam
+ * de fora: ver ARTISTAS_FORA, no fim.
  */
 
 const FAIXAS = ['ate_20', '21_30', '31_40', '41_50', '51_60', 'acima_60'];
@@ -140,11 +141,7 @@ const ESTILOS = [
     periodo: { manha: 1.0, tarde: 1.1, noite: 0.9 },
     reserva: false,
     musicas: [
-      'Anitta - Show das Poderosas', 'Anitta - Bang', 'Anitta - Envolver', 'Anitta - Medicina',
-      'Anitta - Girl from Rio', 'Anitta - Downtown',
-      'Pabllo Vittar - K.O.', 'Pabllo Vittar - Parabéns', 'Pabllo Vittar - Disk Me',
       'Gloria Groove - A Queda', 'Gloria Groove - Vermelho', 'Gloria Groove - Radar',
-      'IZA - Dona de Mim', 'Luísa Sonza - Modo Turbo', 'Luísa Sonza - Braba',
     ],
   },
   {
@@ -280,6 +277,8 @@ const ARTISTAS_FORA = [
   'Molejo', 'Zeca Pagodinho', 'Thiaguinho', 'Exaltasamba', 'Harmonia do Samba', 'Revelação', 'Péricles',
   'Ferrugem', 'Pixote', 'Sorriso Maroto', 'Turma do Pagode', 'Dilsinho', 'Mumuzinho', 'Grupo Menos é Mais',
   'Fundo de Quintal', 'Belo', 'Jeito Moleque', 'É o Tchan', 'Kevinho', 'Léo Santana', 'Rouge',
+  // cantores de pop nacional dançante que a equipe tirou de todas as playlists
+  'Anitta', 'Pabllo Vittar', 'IZA', 'Luísa Sonza',
 ];
 
 module.exports = { FAIXAS, ESTILOS, ARTISTAS_FORA };
