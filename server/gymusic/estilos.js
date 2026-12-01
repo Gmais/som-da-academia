@@ -134,17 +134,6 @@ const ESTILOS = [
     ],
   },
   {
-    id: 'brasil_pop',
-    nome: 'Pop nacional dançante',
-    idade: [0.3, 0.4, 0.45, 0.4, 0.35, 0.3],
-    sexo: { F: 1.1, M: 0.9 },
-    periodo: { manha: 1.0, tarde: 1.1, noite: 0.9 },
-    reserva: false,
-    musicas: [
-      'Gloria Groove - A Queda', 'Gloria Groove - Vermelho', 'Gloria Groove - Radar',
-    ],
-  },
-  {
     id: 'brasil_classicos',
     nome: 'Clássicos brasileiros animados',
     idade: [0.1, 0.25, 0.5, 0.8, 1.0, 1.0],
@@ -278,7 +267,7 @@ const ARTISTAS_FORA = [
   'Ferrugem', 'Pixote', 'Sorriso Maroto', 'Turma do Pagode', 'Dilsinho', 'Mumuzinho', 'Grupo Menos é Mais',
   'Fundo de Quintal', 'Belo', 'Jeito Moleque', 'É o Tchan', 'Kevinho', 'Léo Santana', 'Rouge',
   // cantores de pop nacional dançante que a equipe tirou de todas as playlists
-  'Anitta', 'Pabllo Vittar', 'IZA', 'Luísa Sonza',
+  'Anitta', 'Pabllo Vittar', 'IZA', 'Luísa Sonza', 'Gloria Groove',
 ];
 
 module.exports = { FAIXAS, ESTILOS, ARTISTAS_FORA };
