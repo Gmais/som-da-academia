@@ -15,7 +15,7 @@
 const { query } = require('../db');
 const catalog = require('../catalog');
 const { mapLimit } = require('../util');
-const { ESTILOS } = require('./estilos');
+const { ESTILOS, ARTISTAS_FORA } = require('./estilos');
 const { PERIODOS } = require('./periodos');
 const { buscarPerfil, publicoDoPeriodo } = require('./perfil');
 
@@ -26,6 +26,10 @@ const FRACAO_RENOVACAO = 0.3; // renovação semanal: troca 30% das músicas da 
 const QUARENTENA_RENOVACAO_MS = 28 * 24 * 60 * 60 * 1000; // quem saiu na renovação não volta à mesma playlist por 4 semanas
 
 const chave = (artista, nome) => `${catalog.normalizar(artista)}|${catalog.normalizar(nome)}`;
+
+// Axé e pagode: artistas fora de todas as playlists (ver ARTISTAS_FORA em estilos.js)
+const FORA_DO_CATALOGO = new Set(ARTISTAS_FORA.map((a) => catalog.normalizar(a)));
+const foraDoCatalogo = (artista) => FORA_DO_CATALOGO.has(catalog.normalizar(artista));
 
 function embaralhar(lista) {
   const a = [...lista];
@@ -110,14 +114,16 @@ async function bloqueios(contextId) {
 async function preencherEstilo(estilo, falta, bloq, deadline) {
   const novos = [];
   const usar = (t) => {
-    if (!t || bloq.ids.has(t.trackId) || bloq.nomes.has(chave(t.artista, t.nome))) return false;
+    if (!t || foraDoCatalogo(t.artista) || bloq.ids.has(t.trackId) || bloq.nomes.has(chave(t.artista, t.nome))) return false;
     bloq.ids.add(t.trackId); // reserva já: outro estilo rodando junto não pega a mesma
     bloq.nomes.add(chave(t.artista, t.nome));
     novos.push({ ...t, estilo: estilo.id });
     return true;
   };
 
-  const sementes = embaralhar(estilo.musicas.map(separarSemente)).filter((s) => !bloq.nomes.has(chave(s.artista, s.titulo)));
+  const sementes = embaralhar(estilo.musicas.map(separarSemente)).filter(
+    (s) => !foraDoCatalogo(s.artista) && !bloq.nomes.has(chave(s.artista, s.titulo))
+  );
   for (const s of sementes) {
     if (novos.length >= falta || Date.now() > deadline) break;
     try {
@@ -164,6 +170,18 @@ async function curarPeriodo(ctx, periodoId, perfil, { deadline, renovadoEm = nul
     [ctx.id, ...idsEstilos]
   );
   if (descontinuadas) await query('UPDATE player_state SET next_item_id = NULL WHERE id = 1');
+
+  // Artista de axé/pagode (ARTISTAS_FORA): tira da playlist o que a curadoria colocou dele. Só as
+  // pendentes e já tocadas; a música tocando agora termina.
+  const { rows: curadas } = await query(
+    "SELECT id, artista FROM queue_items WHERE context_id = $1 AND estilo IS NOT NULL AND status IN ('pendente', 'tocada')",
+    [ctx.id]
+  );
+  const foraIds = curadas.filter((r) => foraDoCatalogo(r.artista)).map((r) => Number(r.id));
+  if (foraIds.length) {
+    await query(`DELETE FROM queue_items WHERE id IN (${foraIds.map((_, i) => `$${i + 1}`).join(', ')})`, foraIds);
+    await query('UPDATE player_state SET next_item_id = NULL WHERE id = 1');
+  }
 
   const { rows: ativos } = await query(
     "SELECT estilo FROM queue_items WHERE context_id = $1 AND status <> 'removida'",
@@ -353,4 +371,14 @@ async function renovar({ fracao = FRACAO_RENOVACAO, limiteMs = 50000, perfil = n
   return resultado;
 }
 
-module.exports = { curar, remontar, renovar, garantirPlaylists, pesosDoPeriodo, distribuir, ALVO_MUSICAS, FRACAO_RENOVACAO };
+module.exports = {
+  curar,
+  remontar,
+  renovar,
+  garantirPlaylists,
+  pesosDoPeriodo,
+  distribuir,
+  foraDoCatalogo,
+  ALVO_MUSICAS,
+  FRACAO_RENOVACAO,
+};

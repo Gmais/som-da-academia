@@ -18,7 +18,7 @@
  *
  * Fora do catálogo de propósito: sertanejo e pagode romântico (baladas e "sofrência", fora do
  * ritmo de treino) e o pagodão/funk de carnaval (Lepo Lepo, Rebolation, Loka, Cerol na Mão...),
- * que a equipe considera ruim para treino.
+ * que a equipe considera ruim para treino. Axé e pagode também ficam de fora: ver ARTISTAS_FORA, no fim.
  */
 
 const FAIXAS = ['ate_20', '21_30', '31_40', '41_50', '51_60', 'acima_60'];
@@ -134,7 +134,7 @@ const ESTILOS = [
   },
   {
     id: 'brasil_pop',
-    nome: 'Axé e pop nacional dançante',
+    nome: 'Pop nacional dançante',
     idade: [0.3, 0.4, 0.45, 0.4, 0.35, 0.3],
     sexo: { F: 1.1, M: 0.9 },
     periodo: { manha: 1.0, tarde: 1.1, noite: 0.9 },
@@ -142,14 +142,6 @@ const ESTILOS = [
     musicas: [
       'Anitta - Show das Poderosas', 'Anitta - Bang', 'Anitta - Envolver', 'Anitta - Medicina',
       'Anitta - Girl from Rio', 'Anitta - Downtown',
-      'Ivete Sangalo - Sorte Grande', 'Ivete Sangalo - Festa', 'Ivete Sangalo - Macetando',
-      'Ivete Sangalo - Abalou', 'Ivete Sangalo - Dançando', 'Ivete Sangalo - Tempo de Alegria',
-      'Claudia Leitte - Largadinho', 'Claudia Leitte - Exttravasa', 'Claudia Leitte - Beijar na Boca',
-      'Claudia Leitte - Tira Essa Boca da Latinha', 'Claudia Leitte - Abelha Rainha',
-      'Daniela Mercury - O Canto da Cidade', 'Daniela Mercury - Rapunzel', 'Daniela Mercury - É Terreiro',
-      'Banda Eva - Eva', 'Netinho - Milla', 'Netinho - Fim de Semana', 'Chiclete com Banana - Camaleão',
-      'Asa de Águia - Dança do Vampiro', 'Babado Novo - Safado, Cachorro, Sem-Vergonha', 'Babado Novo - Bola de Sabão',
-      'Olodum - Madagascar Olodum',
       'Pabllo Vittar - K.O.', 'Pabllo Vittar - Parabéns', 'Pabllo Vittar - Disk Me',
       'Gloria Groove - A Queda', 'Gloria Groove - Vermelho', 'Gloria Groove - Radar',
       'IZA - Dona de Mim', 'Luísa Sonza - Modo Turbo', 'Luísa Sonza - Braba',
@@ -178,7 +170,7 @@ const ESTILOS = [
       'Marisa Monte - Magalenha', 'Marina Lima - Fullgás', 'Cazuza - Exagerado', 'Ultraje a Rigor - Inútil',
       'Ultraje a Rigor - Nós Vamos Invadir Sua Praia', 'Lobão - Me Chama', 'Lenine - Jack Soul Brasileiro',
       'Fernanda Abreu - Rio 40 Graus', 'Fernanda Abreu - Veneno da Lata', 'Sidney Magal - Sandra Rosa Madalena',
-      'Sidney Magal - Meu Sangue Ferve por Você', 'Gretchen - Conga Conga Conga', 'Molejo - Brincadeira de Criança',
+      'Sidney Magal - Meu Sangue Ferve por Você', 'Gretchen - Conga Conga Conga',
     ],
   },
   {
@@ -275,4 +267,19 @@ const ESTILOS = [
   },
 ];
 
-module.exports = { FAIXAS, ESTILOS };
+/**
+ * Artistas de axé e pagode (pagodão incluso): fora de todas as playlists Gymusic. A curadoria não
+ * escolhe as músicas deles e tira das playlists as pendentes ou já tocadas que ela própria colocou.
+ * Comparação normalizada (sem acento, caixa ou pontuação), em curadoria.js.
+ */
+const ARTISTAS_FORA = [
+  // axé
+  'Ivete Sangalo', 'Claudia Leitte', 'Daniela Mercury', 'Banda Eva', 'Netinho', 'Chiclete com Banana',
+  'Asa de Águia', 'Babado Novo', 'Olodum', 'Timbalada', 'Carlinhos Brown', 'Psirico', 'Parangolé', 'Bell Marques',
+  // pagode e pagodão
+  'Molejo', 'Zeca Pagodinho', 'Thiaguinho', 'Exaltasamba', 'Harmonia do Samba', 'Revelação', 'Péricles',
+  'Ferrugem', 'Pixote', 'Sorriso Maroto', 'Turma do Pagode', 'Dilsinho', 'Mumuzinho', 'Grupo Menos é Mais',
+  'Fundo de Quintal', 'Belo', 'Jeito Moleque', 'É o Tchan', 'Kevinho', 'Léo Santana', 'Rouge',
+];
+
+module.exports = { FAIXAS, ESTILOS, ARTISTAS_FORA };
