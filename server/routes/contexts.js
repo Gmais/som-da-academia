@@ -108,8 +108,13 @@ router.delete('/:id', async (req, res, next) => {
     const id = parseId(req.params.id);
     if (!id) return res.status(400).json({ erro: 'ID inválido.' });
 
-    const { rows: existingRows } = await query('SELECT nome, gymusic_periodo FROM contexts WHERE id = $1', [id]);
+    const { rows: existingRows } = await query('SELECT nome, gymusic_periodo, sexta_periodo FROM contexts WHERE id = $1', [id]);
     if (!existingRows[0]) return res.status(404).json({ erro: 'Contexto não encontrado.' });
+    if (existingRows[0].sexta_periodo) {
+      return res.status(400).json({
+        erro: `"${existingRows[0].nome}" é uma Playlist de Sexta, que recebe os pedidos dos alunos pelo GymFit: não pode ser excluída. Para tirar músicas dela, use o ✕ de cada música ou "Excluir todas as músicas".`,
+      });
+    }
     if (existingRows[0].gymusic_periodo) {
       return res.status(400).json({
         erro: `"${existingRows[0].nome}" é uma playlist Gymusic, mantida pelo sistema: não pode ser excluída. Para tirar músicas dela, use "Excluir todas as músicas" ou o ✕ de cada música.`,

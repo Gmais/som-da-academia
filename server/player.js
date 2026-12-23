@@ -15,6 +15,8 @@
 const { query } = require('./db');
 const { spotifyApi, resolveTrackUri } = require('./spotifyAuth');
 const { periodoAgora } = require('./gymusic/periodos');
+const { ehSexta } = require('./sexta/periodos');
+const sexta = require('./sexta/pedidos');
 
 const OFFLINE_APOS_MS = 45 * 1000; // sem sinal do player oficial há mais que isso = offline
 const RETOMAR_SE_TOCAVA_HA_MS = 2 * 60 * 1000; // troca/recarga do oficial: continua a música se tocava há pouco
@@ -81,39 +83,55 @@ function itemView(r) {
 
 // ---------- Próxima música ----------
 
-/**
- * De qual lista vem a próxima música. Tocando uma playlist Gymusic (Manhã/Tarde/Noite) e o
- * período mudou, a próxima vem da playlist do período novo — se ela tiver música na fila.
- * Qualquer outra lista continua nela mesma.
- */
-// Quais listas são playlists Gymusic muda quase nunca; guardado por 1 min para o /api/player
-// (pesquisado a cada segundo por todas as telas) não gastar uma consulta a mais no banco.
-const CACHE_GYMUSIC_MS = 60 * 1000;
-let cacheGymusic = { em: 0, porContexto: new Map(), porPeriodo: new Map() };
-async function playlistsGymusic() {
-  if (Date.now() - cacheGymusic.em < CACHE_GYMUSIC_MS) return cacheGymusic;
-  const { rows } = await query('SELECT id, gymusic_periodo FROM contexts WHERE gymusic_periodo IS NOT NULL');
-  cacheGymusic = {
-    em: Date.now(),
-    porContexto: new Map(rows.map((r) => [r.id, r.gymusic_periodo])),
-    porPeriodo: new Map(rows.map((r) => [r.gymusic_periodo, r.id])),
+// Quais listas são playlists Gymusic e de Sexta muda quase nunca; guardado por 1 min para o
+// /api/player (pesquisado a cada segundo por todas as telas) não gastar uma consulta a mais no banco.
+const CACHE_LISTAS_MS = 60 * 1000;
+let cacheListas = { em: 0, gymusic: null, sexta: null };
+function mapas(rows, coluna) {
+  const doTipo = rows.filter((r) => r[coluna]);
+  return {
+    porContexto: new Map(doTipo.map((r) => [r.id, r[coluna]])),
+    porPeriodo: new Map(doTipo.map((r) => [r[coluna], r.id])),
   };
-  return cacheGymusic;
+}
+async function listasEspeciais() {
+  if (Date.now() - cacheListas.em < CACHE_LISTAS_MS) return cacheListas;
+  const { rows } = await query(
+    'SELECT id, gymusic_periodo, sexta_periodo FROM contexts WHERE gymusic_periodo IS NOT NULL OR sexta_periodo IS NOT NULL'
+  );
+  cacheListas = { em: Date.now(), gymusic: mapas(rows, 'gymusic_periodo'), sexta: mapas(rows, 'sexta_periodo') };
+  return cacheListas;
 }
 
+async function ehListaSexta(contextId) {
+  return (await listasEspeciais()).sexta.porContexto.has(Number(contextId));
+}
+
+async function temPendente(contextId) {
+  const { rows } = await query("SELECT id FROM queue_items WHERE context_id = $1 AND status = 'pendente' LIMIT 1", [contextId]);
+  return Boolean(rows[0]);
+}
+
+/**
+ * De qual lista vem a próxima música. Só as playlists Gymusic e as de Sexta trocam sozinhas;
+ * qualquer outra lista continua nela mesma.
+ *  - Na sexta: a Playlist de Sexta do período de agora (se tiver pedido na fila); sem pedido,
+ *    a playlist Gymusic do período.
+ *  - Nos outros dias: a playlist Gymusic do período de agora (se tiver música na fila).
+ * A lista que já está tocando e é a certa para agora fica (na sexta, ela repete o que já tocou).
+ */
 async function contextoDaVez(contextId, now = new Date()) {
-  const { porContexto, porPeriodo } = await playlistsGymusic();
-  const periodo = porContexto.get(Number(contextId));
-  if (!periodo) return contextId;
+  const { gymusic, sexta } = await listasEspeciais();
+  const atual = Number(contextId);
+  if (!gymusic.porContexto.has(atual) && !sexta.porContexto.has(atual)) return contextId;
   const agora = periodoAgora(now);
-  if (agora === periodo) return contextId;
-  const alvo = porPeriodo.get(agora);
-  if (!alvo) return contextId;
-  const { rows: fila } = await query(
-    "SELECT id FROM queue_items WHERE context_id = $1 AND status = 'pendente' LIMIT 1",
-    [alvo]
-  );
-  return fila[0] ? alvo : contextId;
+  const alvos = ehSexta(now) ? [sexta.porPeriodo.get(agora), gymusic.porPeriodo.get(agora)] : [gymusic.porPeriodo.get(agora)];
+  for (const alvo of alvos) {
+    if (!alvo) continue;
+    if (alvo === atual) return contextId;
+    if (await temPendente(alvo)) return alvo;
+  }
+  return contextId;
 }
 
 async function validPending(id, contextId) {
@@ -128,8 +146,22 @@ async function validPending(id, contextId) {
  * Qual música toca depois. No modo aleatório a escolha é guardada em
  * player_state.next_item_id, para o "Próxima" mostrado no painel ser exatamente
  * a que vai tocar. No sequencial é a pendente mais antiga.
+ * Playlist de Sexta, numa sexta, sem pedido na fila: repete as que já tocaram hoje,
+ * da que tocou há mais tempo para a mais recente (o reset das 23:59 arquiva as tocadas).
  */
-async function pickNextItem(contextId, { exclude = [] } = {}) {
+async function pickNextItem(contextId, { exclude = [], now = new Date() } = {}) {
+  const pendente = await pickPendingItem(contextId, { exclude });
+  if (pendente) return pendente;
+  if (!ehSexta(now) || !(await ehListaSexta(contextId))) return null;
+  const { rows } = await query(
+    `SELECT * FROM queue_items WHERE context_id = $1 AND status = 'tocada'
+     ORDER BY atualizado_em ASC, id ASC LIMIT $2`,
+    [contextId, exclude.length + 1]
+  );
+  return rows.find((r) => !exclude.includes(r.id)) || null;
+}
+
+async function pickPendingItem(contextId, { exclude = [] } = {}) {
   const { rows: ctxRows } = await query('SELECT aleatorio FROM contexts WHERE id = $1', [contextId]);
   if (!ctxRows[0]) return null;
 
@@ -291,7 +323,7 @@ async function report(clientId, { deviceId, positionMs, durationMs, paused } = {
 
 function requireDevice(state) {
   if (!state.owner_id) {
-    throw new PlayerError(409, 'Nenhuma tela é o Player Oficial. Ative "Player Oficial: ON" em uma tela para tocar.', 'sem_oficial');
+    throw new PlayerError(409, 'Nenhuma tela é o Player Oficial. Ligue o Player Oficial na tela que vai tocar o som.', 'sem_oficial');
   }
   if (!state.device_id) {
     throw new PlayerError(409, 'O Player Oficial ainda está carregando. Aguarde alguns segundos e tente de novo.', 'carregando');
@@ -355,6 +387,11 @@ async function markPlaying(item, { positionMs = 0 } = {}) {
     'UPDATE player_state SET paused = FALSE, position_ms = $1, duration_ms = $2, reported_em = $3, next_item_id = NULL WHERE id = 1',
     [positionMs, num(item.duracao_ms), now]
   );
+  // Playlist de Sexta: começou a tocar numa sexta = o pedido do aluno saiu da fila (libera a vaga).
+  // Retomar a mesma música (troca de tela oficial) não muda nada: o pedido já saiu.
+  if (ehSexta(new Date(now)) && (await ehListaSexta(item.context_id))) {
+    await sexta.marcarTocou(item.id, now);
+  }
 }
 
 /** Manda o player oficial tocar esta música e só então atualiza o banco. */
@@ -443,7 +480,8 @@ async function playNextAfter(current, { revertTo = null } = {}) {
         return { ok: true, tocando: itemView(next), puladas };
       } catch (err) {
         if (err instanceof PlayerError && err.code === 'sem_uri') {
-          await query("UPDATE queue_items SET status = 'tocada', atualizado_em = $1 WHERE id = $2", [Date.now(), next.id]);
+          if (await ehListaSexta(next.context_id)) await sexta.semVersao(next.id); // sai da lista; o aluno vê "indisponível"
+          else await query("UPDATE queue_items SET status = 'tocada', atualizado_em = $1 WHERE id = $2", [Date.now(), next.id]);
           puladas.push(next.nome);
           exclude.push(next.id);
           continue;
@@ -597,5 +635,5 @@ module.exports = {
   setVolume,
   stopIfPlayingInContext,
   // expostos para testes
-  _internals: { pickNextItem, currentPositionMs, isOnline, contextoDaVez },
+  _internals: { pickNextItem, currentPositionMs, isOnline, contextoDaVez, limparCacheListas: () => { cacheListas.em = 0; } },
 };
