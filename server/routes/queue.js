@@ -3,6 +3,7 @@ const { nanoid } = require('nanoid');
 const { query } = require('../db');
 const { getActiveContextRow } = require('../contextHelper');
 const player = require('../player');
+const sexta = require('../sexta/pedidos');
 
 const router = express.Router();
 
@@ -210,6 +211,8 @@ router.patch('/:id', async (req, res, next) => {
     }
 
     await query('UPDATE queue_items SET status = $1, atualizado_em = $2 WHERE id = $3', [status, Date.now(), id]);
+    // Playlist de Sexta: a equipe tirou a música = os pedidos dela saem como "removida pela equipe"
+    if (status === 'removida') await sexta.aoRemover([id]);
 
     let avanco = null;
     let aviso = null;
@@ -246,9 +249,11 @@ router.delete('/context/:contextId', async (req, res, next) => {
     await query('UPDATE player_state SET next_item_id = NULL WHERE id = 1');
 
     const { rows: deleted } = await query(
-      'DELETE FROM queue_items WHERE context_id = $1 RETURNING status, track_id, nome, artista',
+      'DELETE FROM queue_items WHERE context_id = $1 RETURNING id, status, track_id, nome, artista',
       [contextId]
     );
+    // Playlist de Sexta: os pedidos que esperavam essas músicas saem como "removida pela equipe"
+    await sexta.aoRemover(deleted.map((r) => r.id));
     // Playlist Gymusic: a curadoria completa a lista todo dia, então guarda o que foi excluído
     // para nunca trazer de volta (excluir é para sempre).
     if (contextRows[0].gymusic_periodo) {
@@ -261,7 +266,7 @@ router.delete('/context/:contextId', async (req, res, next) => {
       }
     }
     // linhas 'removida' já estavam fora da lista: só limpa o lixo, não conta como música excluída agora
-    const excluidas = deleted.filter((r) => r.status !== 'removida').length;
+    const excluidas = deleted.filter((r) => r.status !== 'removida' && r.status !== 'arquivada').length;
 
     res.json({ ok: true, excluidas });
   } catch (err) {

@@ -44,6 +44,19 @@ Três listas fixas, **Playlist Gymusic Manhã** (00:00–11:59), **Tarde** (12:0
 - As três podem ser renomeadas, mas não excluídas (são mantidas pelo sistema).
 - Variáveis: `GYMFIT_API_KEY` (a mesma `GYMUSIC_API_KEY` do GymFit) e, opcional, `GYMFIT_API_URL` (padrão `https://gymfit-api-ten.vercel.app`).
 
+## Playlist de Sexta (pedidos dos alunos pelo GymFit)
+
+Toda sexta-feira toca só música pedida pelos alunos. O aluno pede pelo card **Minha Música** do portal do GymFit: até **3 músicas esperando ao mesmo tempo**, e para cada uma ele escolhe o período (Manhã, Tarde ou Noite). Cada pedido entra na lista **Playlist de Sexta Manhã**, **Tarde** ou **Noite** (os horários são os mesmos das playlists Gymusic). As três listas são criadas sozinhas, podem ser renomeadas e não podem ser excluídas.
+
+- **Na sexta**, tocando uma playlist Gymusic ou de Sexta, o Auto-DJ passa para a Playlist de Sexta do período de agora (e troca às 12:00 e às 18:00). Se a lista do período não tem nenhum pedido, toca a playlist Gymusic do período. Se os pedidos do período acabam, repete os que já tocaram naquele dia, do que tocou há mais tempo para o mais recente. Nos outros dias as listas de sexta não tocam sozinhas.
+- **Tocou, saiu**: quando a música começa a tocar numa sexta, o pedido sai da fila do aluno (no card aparece "tocou") e ele pode pedir outra. Pular também conta. Tocar a lista de sexta em outro dia não tira o pedido.
+- **Ordem**: ordem de chegada, intercalando alunos (o 2º pedido de alguém só toca depois do 1º pedido de todo mundo). Dois alunos pedindo a mesma música no mesmo período = uma música na lista, e ela sai do pedido dos dois.
+- **Pedido que não tocou** (lista grande demais): continua para a próxima sexta, sem o aluno fazer nada. Pedido feito na sexta para um período que ainda não acabou entra na fila do mesmo dia.
+- **A equipe tirou a música** (✕, "Remover", "Excluir todas as músicas"): o pedido sai como "removida pela equipe" e a música não pode mais ser pedida para a Playlist de Sexta.
+- **Só entra o que pode tocar**: nada explícito (o Deezer confere pelo ID) e só o que existe no Spotify da academia (se o Spotify não responder na hora, aceita e confere ao tocar; sem versão na hora de tocar, o pedido sai como "indisponível").
+- **Reset das 23:59**: as listas de sexta ficam fora do reset geral. O que tocou é arquivado (some da lista, o pedido já foi atendido); o que ainda tem pedido esperando volta para a fila.
+- **Integração** (`/api/integracao/sexta`, só com `Authorization: Bearer <GYMFIT_API_KEY>`): `GET /pedidos?aluno=<id>` (pedidos esperando com a posição na fila, os últimos que saíram, os períodos e o limite), `POST /pedidos` (`{ alunoId, alunoNome, matricula, periodo, trackId }`), `DELETE /pedidos/:id?aluno=<id>` (o aluno cancela) e `GET /busca?q=` (a mesma busca da página do aluno). O GymFit chama pelo servidor dele (variáveis `GYMUSIC_URL` e `GYMUSIC_API_KEY` lá).
+
 ## Estrutura do projeto
 
 ```
@@ -59,6 +72,7 @@ server/
   player.js         núcleo do Player Oficial: quem toca, tocar/pular/pausar/volume, próxima música
   util.js           helpers (concorrência limitada)
   gymusic/          playlists Gymusic: períodos, perfil (GymFit), catálogo de estilos e curadoria
+  sexta/            Playlist de Sexta: períodos e pedidos dos alunos (limite, ordem, tocou/removida)
   routes/
     contexts.js     listar/criar/editar/excluir/reordenar listas, modo aleatório
     queue.js        listar fila, criar sugestão (com guardrails), staff atualiza status
@@ -66,6 +80,7 @@ server/
     spotifyAuth.js  conectar conta, token do SDK, criar playlist, importação em massa
     cron.js         reset diário da fila (e curadoria das playlists Gymusic)
     gymusic.js      /api/gymusic: estado das playlists Gymusic e "Atualizar pelo perfil"
+    integracao.js   /api/integracao/sexta: pedidos da Playlist de Sexta (card "Minha Música" do GymFit)
     search.js       proxy de busca pro frontend do aluno
     qrcode.js       gera o QR code em SVG
 public/

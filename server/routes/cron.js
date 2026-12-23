@@ -1,6 +1,7 @@
 const express = require('express');
 const { query } = require('../db');
 const { curar, renovar } = require('../gymusic/curadoria');
+const sexta = require('../sexta/pedidos');
 
 const router = express.Router();
 
@@ -17,15 +18,20 @@ router.get('/reset-diario', async (req, res, next) => {
       return res.status(401).json({ erro: 'Não autorizado.' });
     }
 
+    // As Playlists de Sexta ficam fora: o que tocou nelas é arquivado (o pedido do aluno já foi atendido)
     const { rowCount } = await query(
-      "UPDATE queue_items SET status = 'pendente', atualizado_em = $1 WHERE status IN ('tocada', 'tocando')",
+      `UPDATE queue_items SET status = 'pendente', atualizado_em = $1
+        WHERE status IN ('tocada', 'tocando')
+          AND context_id NOT IN (SELECT id FROM contexts WHERE sexta_periodo IS NOT NULL)`,
       [Date.now()]
     );
+    const sextaDia = await sexta.fecharDia();
 
     // A "próxima" guardada no modo aleatório pode ter sido um item que acabou de voltar para a fila
     await query('UPDATE player_state SET next_item_id = NULL WHERE id = 1');
 
     console.log(`[reset-diario] ${rowCount} músicas voltaram para a fila (pendente).`);
+    console.log('[reset-diario] playlists de sexta:', JSON.stringify(sextaDia));
 
     // Depois do reset: as playlists Gymusic leem o perfil atualizado no GymFit e completam o que falta
     // (músicas excluídas no dia, perfil que mudou). Uma falha aqui não desfaz o reset.
@@ -38,7 +44,7 @@ router.get('/reset-diario', async (req, res, next) => {
       gymusic = { erro: err.message };
     }
 
-    res.json({ ok: true, resetadas: rowCount, gymusic });
+    res.json({ ok: true, resetadas: rowCount, sexta: sextaDia, gymusic });
   } catch (err) {
     next(err);
   }

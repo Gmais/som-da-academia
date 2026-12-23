@@ -1,4 +1,5 @@
 const { Pool } = require('pg');
+const { criarListasQueFaltam } = require('./sexta/periodos');
 
 // Poucas conexões por instância: no Vercel cada instância da função tem o seu pool e segura as conexões
 // mesmo parada, e o pooler do Supabase (modo sessão) aceita só 15 clientes no total. Com o padrão do pg
@@ -187,6 +188,43 @@ function ensureSchema() {
         );
         console.log('Contextos padrão criados. Edite os horários no painel quando quiser.');
       }
+
+      // Playlist de Sexta (Manhã/Tarde/Noite): só pedidos dos alunos pelo card "Minha Música" do GymFit.
+      //  - contexts.sexta_periodo: 'manha' | 'tarde' | 'noite' nas três listas de sexta (NULL nas outras)
+      //  - pedidos_sexta: cada pedido de cada aluno (até 3 aguardando por aluno); vários pedidos da mesma
+      //    música no mesmo período apontam para a mesma linha de queue_items (toca uma vez, sai de todos)
+      const { rows: sextaMigrado } = await pool.query(`
+        SELECT table_name, column_name FROM information_schema.columns
+        WHERE (table_name = 'contexts' AND column_name = 'sexta_periodo')
+           OR (table_name = 'pedidos_sexta' AND column_name = 'tocou_em')
+      `);
+      if (sextaMigrado.length < 2) {
+        await pool.query(`
+          ALTER TABLE contexts ADD COLUMN IF NOT EXISTS sexta_periodo TEXT;
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_contexts_sexta_periodo ON contexts(sexta_periodo);
+          CREATE TABLE IF NOT EXISTS pedidos_sexta (
+            id SERIAL PRIMARY KEY,
+            aluno_id TEXT NOT NULL,
+            aluno_nome TEXT,
+            matricula TEXT,
+            periodo TEXT NOT NULL,
+            track_id TEXT NOT NULL,
+            nome TEXT NOT NULL,
+            artista TEXT NOT NULL,
+            capa_url TEXT,
+            duracao_ms BIGINT,
+            queue_item_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'aguardando',
+            criado_em BIGINT NOT NULL,
+            atualizado_em BIGINT NOT NULL,
+            tocou_em BIGINT
+          );
+          CREATE INDEX IF NOT EXISTS idx_pedidos_sexta_aluno ON pedidos_sexta(aluno_id, status);
+          CREATE INDEX IF NOT EXISTS idx_pedidos_sexta_item ON pedidos_sexta(queue_item_id, status);
+        `);
+      }
+      // As três listas nascem no fim das listas (a equipe reordena à vontade); não podem ser excluídas.
+      await criarListasQueFaltam((text, params) => pool.query(text, params));
     })().catch((err) => {
       // Se a criação do schema falhar (ex.: banco fora do ar no cold start),
       // NÃO guarda a promise rejeitada — senão toda query seguinte falharia
@@ -207,4 +245,28 @@ async function query(text, params) {
   return pool.query(text, params);
 }
 
-module.exports = { query, pool, ensureSchema };
+/**
+ * Roda `fn(q)` numa transação, com uma conexão só (q tem a mesma assinatura de query).
+ * Desfaz tudo se `fn` lançar.
+ */
+async function transaction(fn) {
+  await ensureSchema();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const out = await fn((text, params) => client.query(text, params));
+    await client.query('COMMIT');
+    return out;
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // a conexão caiu: o banco já descartou a transação
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = { query, pool, ensureSchema, transaction };

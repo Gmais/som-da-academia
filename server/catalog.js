@@ -135,4 +135,22 @@ async function artistTopTracks(artista, limit = 15) {
   return itens.map(mapTrack);
 }
 
-module.exports = { searchTracks, findTrack, artistTopTracks, normalizar };
+/**
+ * Uma música pelo ID do Deezer, com os mesmos cuidados da busca do aluno (nada explícito,
+ * nada fora do ar). Devolve null se não existir ou não servir.
+ */
+async function getTrack(trackId) {
+  if (!/^\d{1,15}$/.test(String(trackId))) return null;
+  let data;
+  try {
+    data = await fetchDeezer(new URL(`https://api.deezer.com/track/${trackId}`));
+  } catch (err) {
+    if (/no data/i.test(err.message)) return null; // ID que o Deezer não conhece
+    throw err;
+  }
+  if (!data || !data.id) return null;
+  if (data.explicit_lyrics || data.readable === false) return null;
+  return mapTrack(data);
+}
+
+module.exports = { searchTracks, findTrack, artistTopTracks, getTrack, normalizar };

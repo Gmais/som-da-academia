@@ -12,6 +12,7 @@ const spotifyAuthRouter = require('./routes/spotifyAuth');
 const playerRouter = require('./routes/player');
 const cronRouter = require('./routes/cron');
 const gymusicRouter = require('./routes/gymusic');
+const integracaoRouter = require('./routes/integracao');
 
 const app = express();
 
@@ -34,6 +35,8 @@ app.use('/api/player', playerRouter);
 app.use('/api/cron', cronRouter);
 // gymusicRouter: playlists Gymusic Manhã/Tarde/Noite montadas pelo perfil de cada período (GymFit)
 app.use('/api/gymusic', gymusicRouter);
+// integracaoRouter: card "Minha Música" do GymFit (pedidos da Playlist de Sexta), só com a chave do GymFit
+app.use('/api/integracao/sexta', integracaoRouter);
 // queueRouter cuida de GET /api/queue, POST /api/queue/suggestions, PATCH /api/queue/:id
 // e DELETE /api/queue/context/:contextId (excluir todas as músicas de uma lista)
 app.use('/api/queue', queueRouter);
