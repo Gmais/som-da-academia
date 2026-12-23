@@ -1,75 +1,283 @@
+/*
+ * Gymusic — sistema visual compartilhado (painel do staff e página do aluno).
+ * Tema escuro de app de música: superfícies em camadas, um único acento laranja (o da marca,
+ * o mesmo do ícone) e tipografia Inter com números tabulares para tempos e contagens.
+ */
 :root {
-  /* Cor — paleta de equipamento de som: chassi quente, ponteiro âmbar, sinal ao vivo */
-  --paper: #F7F5F1;
-  --paper-dim: #ECE8E0;
-  --ink: #1C1A18;
-  --ink-soft: #4A4540;
-  --amber: #E8A33D;
-  --amber-soft: #F4CC8E;
-  --signal: #2F6F62;
-  --signal-soft: #BFDAD3;
-  --alert: #C9483F;
-  --alert-soft: #F1D3CF;
+  color-scheme: dark;
+
+  /* Superfícies, do fundo para cima */
+  --bg: #0b0c0f;
+  --bg-elev: #101216;
+  --surface: #15181d;
+  --surface-2: #1b1f25;
+  --surface-3: #232830;
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.13);
+
+  /* Texto */
+  --text: #f2f3f5;
+  --text-2: #a3aab5;
+  --text-3: #7d8592;
+
+  /* Acento (marca) e estados */
+  --accent: #ff8a2a;
+  --accent-hover: #ff9d4b;
+  --accent-ink: #1b0f04;
+  --accent-soft: rgba(255, 138, 42, 0.14);
+  --accent-line: rgba(255, 138, 42, 0.45);
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, 0.13);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.12);
+  --danger: #f87171;
+  --danger-strong: #ef4444;
+  --danger-soft: rgba(248, 113, 113, 0.12);
+  --info: #60a5fa;
+  --info-soft: rgba(96, 165, 250, 0.12);
 
   /* Tipografia */
-  --font-display: 'Big Shoulders', sans-serif;
-  --font-body: 'IBM Plex Sans', sans-serif;
-  --font-mono: 'IBM Plex Mono', monospace;
+  --font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --fs-xs: 11px;
+  --fs-sm: 12.5px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 26px;
 
+  /* Forma e profundidade */
+  --radius-sm: 6px;
   --radius: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-2: 0 10px 30px rgba(0, 0, 0, 0.45);
+  --shadow-3: 0 24px 70px rgba(0, 0, 0, 0.6);
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px rgba(255, 138, 42, 0.7);
 }
 
-* { box-sizing: border-box; }
+*, *::before, *::after { box-sizing: border-box; }
 
-html, body {
-  margin: 0;
-  padding: 0;
-}
+html, body { margin: 0; padding: 0; }
 
 body {
-  font-family: var(--font-body);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: var(--fs-md);
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: 'cv11', 'ss01';
 }
 
-button {
-  font-family: var(--font-body);
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: 0; padding: 0; }
+button:disabled { cursor: default; }
+a { color: inherit; }
+img { display: block; }
+
+:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- ícones */
+.icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: middle;
+}
+.icon--sm { width: 15px; height: 15px; }
+.icon--lg { width: 22px; height: 22px; }
+
+/* --------------------------------------------------------------- botões */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  border: 1px solid transparent;
+  transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease), color 0.15s var(--ease), transform 0.1s var(--ease);
+  user-select: none;
+}
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn:disabled { opacity: 0.5; }
+.btn[hidden] { display: none; }
+
+.btn--primary { background: var(--accent); color: var(--accent-ink); }
+.btn--primary:hover:not(:disabled) { background: var(--accent-hover); }
+
+.btn--secondary { background: var(--surface-2); color: var(--text); border-color: var(--border-strong); }
+.btn--secondary:hover:not(:disabled) { background: var(--surface-3); }
+
+.btn--ghost { color: var(--text-2); }
+.btn--ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+
+.btn--danger { background: var(--danger-soft); color: var(--danger); border-color: rgba(248, 113, 113, 0.25); }
+.btn--danger:hover:not(:disabled) { background: rgba(248, 113, 113, 0.2); }
+.btn--danger-solid { background: var(--danger-strong); color: #fff; }
+.btn--danger-solid:hover:not(:disabled) { background: #f05252; }
+
+.btn--sm { height: 30px; padding: 0 10px; font-size: var(--fs-sm); border-radius: var(--radius-sm); }
+.btn--lg { height: 44px; padding: 0 18px; font-size: var(--fs-lg); }
+.btn--block { width: 100%; }
+.btn--icon { width: 36px; padding: 0; }
+.btn--icon.btn--sm { width: 30px; }
+
+/* --------------------------------------------------------------- campos */
+.input,
+.select,
+.textarea {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: var(--fs-md);
+  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+.textarea { height: auto; padding: 10px 12px; resize: vertical; line-height: 1.5; }
+.input::placeholder, .textarea::placeholder { color: var(--text-3); }
+.input:focus, .select:focus, .textarea:focus {
+  outline: none;
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a3aab5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
   cursor: pointer;
 }
+.select option, .select optgroup { background: var(--surface); color: var(--text); }
 
-.eq-bars {
+/* Campo com ícone de busca à esquerda */
+.search-field { position: relative; display: block; }
+.search-field .icon {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-3);
+  pointer-events: none;
+}
+.search-field .input { padding-left: 36px; }
+.search-field .input::-webkit-search-cancel-button { filter: invert(0.7); cursor: pointer; }
+
+/* ------------------------------------------------- equalizador animado */
+.eq {
   display: inline-flex;
   align-items: flex-end;
-  gap: 3px;
-  height: 22px;
+  gap: 2px;
+  height: 14px;
+  flex-shrink: 0;
 }
-
-.eq-bars span {
+.eq span {
   display: block;
-  width: 4px;
-  background: var(--amber);
-  border-radius: 2px;
-  animation: eq-bounce 1.1s ease-in-out infinite;
+  width: 3px;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--accent);
+  transform-origin: bottom;
+  animation: eq-bounce 1s ease-in-out infinite;
 }
-
-.eq-bars span:nth-child(1) { height: 40%; animation-delay: 0s; }
-.eq-bars span:nth-child(2) { height: 100%; animation-delay: 0.15s; }
-.eq-bars span:nth-child(3) { height: 65%; animation-delay: 0.3s; }
-.eq-bars span:nth-child(4) { height: 85%; animation-delay: 0.45s; }
-.eq-bars span:nth-child(5) { height: 50%; animation-delay: 0.6s; }
+.eq span:nth-child(1) { animation-delay: -0.2s; }
+.eq span:nth-child(2) { animation-delay: -0.55s; }
+.eq span:nth-child(3) { animation-delay: -0.35s; }
+.eq span:nth-child(4) { animation-delay: -0.75s; }
+.eq--paused span { animation-play-state: paused; }
 
 @keyframes eq-bounce {
-  0%, 100% { transform: scaleY(0.4); }
+  0%, 100% { transform: scaleY(0.3); }
   50% { transform: scaleY(1); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .eq-bars span { animation: none; height: 70% !important; }
+  .eq span { animation: none; transform: scaleY(0.7); }
+  * { transition-duration: 0.01ms !important; }
 }
 
 .visually-hidden {
-  position: absolute;
+  position: absolute !important;
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
+
+/* ------------------------------------------------------------- avisos */
+.toasts {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(560px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  box-shadow: var(--shadow-2);
+  pointer-events: auto;
+  animation: toast-in 0.22s var(--ease);
+}
+.toast .icon { margin-top: 1px; color: var(--success); }
+.toast--error .icon { color: var(--danger); }
+.toast__msg { flex: 1; min-width: 0; }
+.toast__action {
+  flex-shrink: 0;
+  color: var(--accent);
+  font-weight: 700;
+  font-size: var(--fs-sm);
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+}
+.toast__action:hover { background: var(--accent-soft); }
+.toast.is-leaving { opacity: 0; transform: translateY(6px); transition: opacity 0.2s, transform 0.2s; }
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Barra de rolagem discreta */
+* { scrollbar-width: thin; scrollbar-color: var(--surface-3) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: #2e343e; }
+::-webkit-scrollbar-track { background: transparent; }

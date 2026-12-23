@@ -20,15 +20,17 @@ Sistema com dois lados:
 
 ## Player Oficial e controle remoto
 
-O som é tocado pelo Spotify da academia (conta **Premium** conectada em "Conectar Spotify"). Várias telas do painel podem estar abertas ao mesmo tempo (recepção, sala de treino, celular do professor), mas **só uma toca** — a que estiver com o botão **Player Oficial: ON**.
+O som é tocado pelo Spotify da academia (conta **Premium** conectada em "Conectar Spotify"). Várias telas do painel podem estar abertas ao mesmo tempo (recepção, sala de treino, celular do professor), mas **só uma toca**: a que estiver com a chave **Player Oficial** ligada (no topo do painel).
+
+- **Painel**: no topo fica o player (música tocando, progresso, a próxima e o volume). Embaixo, à esquerda, as listas (Playlists Gymusic, Pedidos de Alunos e as listas da equipe; a que está tocando tem o indicador animado); no meio, a lista aberta; à direita, "Adicionar músicas" (buscar ou colar uma lista) e o QR code dos alunos. No celular aparece uma coisa de cada vez: as listas e, ao abrir uma, a lista com o botão "Todas as listas" para voltar. Avisos (Spotify desconectado, nenhuma tela tocando, Player Oficial offline) aparecem numa faixa abaixo do player, com o botão que resolve.
 
 - Ligar o Player Oficial numa tela desliga automaticamente nas outras. Se a música estava tocando, ela **continua** na nova tela, de onde parou.
 - **Qualquer tela** (oficial ou não) controla o som: tocar uma música, pausar/continuar, pular, ajustar o volume, excluir a música (ou a próxima), trocar de lista, ligar o modo aleatório. O servidor guarda o dispositivo do Player Oficial e comanda o Spotify direto, então não depende de qual aba está aberta.
 - O **player no topo** (em todas as telas, em qualquer lista aberta) mostra a música tocando, o progresso e a **próxima** — no modo aleatório a "próxima" mostrada é exatamente a que vai tocar.
 - **Auto-DJ**: quando a música está para acabar, o Player Oficial passa para a próxima da lista (aleatória ou na ordem). Por padrão a troca acontece nos **últimos 5 segundos** para não ter silêncio entre as músicas (`ANTECIPAR_FIM_MS` no topo de `public/staff/staff.js`; `0` toca até o último segundo). A última música da lista sempre toca até o fim.
-- Se a tela oficial for fechada, as outras mostram "Player Oficial offline" e os botões de tocar explicam o que fazer.
-- À meia-noite (23:59, horário de Brasília) um cron devolve à fila as músicas já tocadas (`/api/cron/reset-diario`). Músicas **excluídas** (botão "Remover", "✕" ou "Excluir todas as músicas") não voltam: excluir é para sempre. Defina `CRON_SECRET` para que só o Vercel Cron consiga disparar.
-- "Excluir todas as músicas" (no cabeçalho de cada lista) apaga de uma vez todas as músicas daquela lista; se a que está tocando for dela, o som para.
+- Se a tela oficial for fechada, as outras mostram "Player Oficial offline" e o aviso explica o que fazer.
+- À meia-noite (23:59, horário de Brasília) um cron devolve à fila as músicas já tocadas (`/api/cron/reset-diario`). Músicas **excluídas** (lixeira da música ou do player, "✕" da próxima, ou "Excluir todas as músicas") não voltam: excluir é para sempre. Logo depois de excluir uma música aparece **Desfazer** no rodapé por alguns segundos. Defina `CRON_SECRET` para que só o Vercel Cron consiga disparar.
+- "Excluir todas as músicas" (no menu **⋯** de cada lista, com confirmação) apaga de uma vez todas as músicas daquela lista; se a que está tocando for dela, o som para. No mesmo menu ficam renomear e mudar a cor e, nas listas da equipe, mover e excluir a lista.
 
 ## Playlists Gymusic (Manhã, Tarde e Noite)
 

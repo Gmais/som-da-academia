@@ -8,6 +8,8 @@
  * (Web Playback SDK) e faz o som sair; ela apenas reporta posição/pausa e avisa quando a
  * música está acabando. Ela nunca decide sozinha o que tocar — por isso não há mais
  * disputa entre telas nem música "voltando ao começo".
+ *
+ * Layout: biblioteca (todas as listas) | lista aberta | ferramentas (adicionar, QR code).
  */
 
 const CFG = {
@@ -21,29 +23,42 @@ const CFG = {
 };
 
 const NOME_LISTA_PEDIDOS = 'Pedidos de Alunos';
+const ICONS = '/shared/icons.svg';
+const CORES_LISTA = ['#FF8A2A', '#F43F5E', '#A855F7', '#6366F1', '#3B82F6', '#06B6D4', '#10B981', '#84CC16', '#EAB308', '#78716C'];
+const CORES_ESTILO = ['#FF8A2A', '#60A5FA', '#34D399', '#F472B6', '#A78BFA', '#FBBF24', '#22D3EE', '#F87171'];
 
 const $ = (id) => document.getElementById(id);
-const strips = $('strips');
-const activeBanner = $('active-context-name');
+const workspaceEl = $('workspace');
+const libraryEl = $('library');
+const libCountEl = $('lib-count');
+const libFilterInput = $('lib-filter');
+const detailEl = $('detail');
+const detailHead = $('detail-head');
+const detailGymusic = $('detail-gymusic');
+const tracksEl = $('tracks');
+const trackFilterInput = $('track-filter');
 const clockEl = $('clock');
-const contextEditor = $('context-editor');
 const qrImg = $('qr-img');
 const addContextSelect = $('add-context-select');
 const addSearchInput = $('add-search-input');
 const addResultsEl = $('add-results');
-const importContextSelect = $('import-context-select');
 const importTextArea = $('import-text-area');
 const importTextBtn = $('import-text-btn');
 const importTextStatus = $('import-text-status');
-const spotifyStatusEl = $('spotify-status');
-const spotifyConnectBtn = $('spotify-connect-btn');
-const spotifyDisconnectBtn = $('spotify-disconnect-btn');
+const connEl = $('conn');
+const connTextEl = $('conn-text');
 const officialBtn = $('official-player-btn');
+const officialSubEl = $('official-sub');
+const settingsBtn = $('settings-btn');
+const alertEl = $('alert');
 const volumeSlider = $('volume-slider');
 const volumeValueEl = $('volume-value');
 const volumeIconEl = $('volume-icon');
+const volumeMuteBtn = $('volume-mute');
 const nowPlayingEl = $('now-playing');
-const toastEl = $('toast');
+const toastsEl = $('toasts');
+const menuEl = $('menu');
+const modalEl = $('modal');
 
 // ---------------------------------------------------------------- utilidades
 
@@ -56,6 +71,17 @@ function escapeHtml(v) {
     .replace(/'/g, '&#39;');
 }
 
+function icon(name, cls = '') {
+  return `<svg class="icon ${cls}" aria-hidden="true"><use href="${ICONS}#${name}"/></svg>`;
+}
+
+const EQ_HTML = '<span class="eq" aria-hidden="true"><span></span><span></span><span></span><span></span></span>';
+
+// sem acento e em minúsculas, para os filtros
+function normalize(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
 function fmtDuration(ms) {
   if (!ms) return '--:--';
   return fmtClockMs(ms);
@@ -66,22 +92,42 @@ function fmtClockMs(ms) {
   return `${Math.floor(totalSec / 60)}:${String(totalSec % 60).padStart(2, '0')}`;
 }
 
-function levelDots(naFila, max = 5) {
-  const on = Math.min(naFila, max);
-  return Array.from({ length: max }, (_, i) => `<span class="${i < on ? 'on' : ''}"></span>`).join('');
+// duração total de uma fila: "42 min", "5 h 12 min"
+function fmtLong(ms) {
+  const min = Math.round(ms / 60000);
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return m ? `${h} h ${m} min` : `${h} h`;
 }
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-let toastTimer = null;
-function toast(msg, tipo = 'ok') {
-  toastEl.textContent = msg;
-  toastEl.className = tipo === 'erro' ? 'toast toast--error' : 'toast';
-  toastEl.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toastEl.hidden = true; }, tipo === 'erro' ? 7000 : 4000);
+// Avisos rápidos. tipo 'erro' fica mais tempo; opts.action = { label, fn } mostra um botão (ex.: Desfazer).
+function toast(msg, tipo = 'ok', opts = {}) {
+  const el = document.createElement('div');
+  el.className = tipo === 'erro' ? 'toast toast--error' : 'toast';
+  el.setAttribute('role', tipo === 'erro' ? 'alert' : 'status');
+  el.innerHTML = `${icon(tipo === 'erro' ? 'alert' : 'check')}<div class="toast__msg"></div>`;
+  el.querySelector('.toast__msg').textContent = msg;
+  const dismiss = () => {
+    if (!el.isConnected) return;
+    el.classList.add('is-leaving');
+    setTimeout(() => el.remove(), 200);
+  };
+  if (opts.action) {
+    const b = document.createElement('button');
+    b.className = 'toast__action';
+    b.textContent = opts.action.label;
+    b.addEventListener('click', () => { dismiss(); opts.action.fn(); });
+    el.appendChild(b);
+  }
+  toastsEl.appendChild(el);
+  while (toastsEl.children.length > 3) toastsEl.firstElementChild.remove();
+  setTimeout(dismiss, opts.duration || (tipo === 'erro' ? 7000 : opts.action ? 7000 : 4500));
+  return dismiss;
 }
 
 // Nunca lança: erro de rede vira { ok:false, status:0 }
@@ -150,6 +196,23 @@ async function ensureUniqueClientId() {
   }
 }
 
+// Lista aberta nesta aba (sobrevive a recarregar)
+function readSavedView() {
+  try {
+    const n = Number(sessionStorage.getItem('gm_view'));
+    return Number.isInteger(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveView(id) {
+  try {
+    if (id) sessionStorage.setItem('gm_view', String(id));
+    else sessionStorage.removeItem('gm_view');
+  } catch { /* sem storage */ }
+}
+
 // ------------------------------------------------------------------ estado
 
 let spotifyChecked = false;
@@ -158,15 +221,43 @@ let sdkReady = Boolean(window.__sdkReady);
 let spotifyPlayer = null;   // Spotify.Player — só existe na tela oficial
 let sdkDeviceId = null;
 let playerError = null;     // mensagem de erro do SDK nesta tela
+let playerErrorReconnect = false; // o erro se resolve reconectando a conta
 let isOfficial = false;
 let officialOwnerId = null;
 
 let snap = null;            // último GET /api/player + quando chegou (performance.now)
 let lastQueue = null;       // último GET /api/queue
 let viewingContextId = null; // null = lista padrão (Pedidos de Alunos)
+let booted = false;
+
+let libFilter = '';         // filtro da biblioteca
+let trackFilter = '';       // busca dentro da lista aberta
+let playedOpen = false;     // seção "Já tocadas" aberta
+// Listas grandes (há listas com 800+ músicas) entram em blocos: abrir e redesenhar fica leve
+const ROW_PAGE = 150;
+let pendLimit = ROW_PAGE;
+let playedLimit = ROW_PAGE;
+let moreObserver = null;
+let gymusicOpen = false;    // detalhes do perfil da playlist Gymusic abertos
 
 const curatingContexts = new Set(); // playlists Gymusic com "Atualizar pelo perfil" em andamento
 const clearingContexts = new Set(); // listas cujo "Excluir todas" está em andamento
+
+function contextKind(ctx) {
+  if (ctx.gymusic_periodo) return 'gymusic';
+  if (ctx.nome === NOME_LISTA_PEDIDOS) return 'pedidos';
+  return 'lista';
+}
+
+const KIND_ICON = { gymusic: 'sparkles', pedidos: 'users', lista: 'list' };
+
+function findContext(id) {
+  return lastQueue ? lastQueue.contexts.find((c) => c.id === id) || null : null;
+}
+
+function viewingCtx() {
+  return lastQueue ? findContext(lastQueue.viewingContextId) : null;
+}
 
 // ------------------------------------------------------- estado do player
 
@@ -205,39 +296,71 @@ function applyPlayer(data) {
 
   const curId = data.nowPlaying ? data.nowPlaying.id : null;
   if (curId !== prevId) {
-    advancingFor = null;     // música nova: libera um novo "acabou"
-    loadQueue();             // os status nas listas mudaram
+    advancingFor = null;            // música nova: libera um novo "acabou"
+    if (booted) loadQueue();        // os status nas listas mudaram
   }
 
-  renderWidget();
+  renderPlayer();
   renderStatus();
   renderVolume();
+  renderLibrary();
+  renderDetailHead();
   renderRowStates();
   syncOfficialVolume();
 }
 
-// ------------------------------------------------------------ renderização
+// ------------------------------------------------------------ renderização: player
 
-function renderWidget() {
+function setCover(img, url) {
+  if (url) {
+    if (img.getAttribute('src') !== url) img.src = url;
+    img.hidden = false;
+  } else {
+    img.removeAttribute('src');
+    img.hidden = true;
+  }
+}
+
+function renderPlayer() {
   const np = snap && snap.nowPlaying;
-  nowPlayingEl.hidden = !np;
-  if (!np) return;
+  nowPlayingEl.dataset.state = !np ? 'idle' : snap.paused ? 'paused' : 'playing';
+  for (const id of ['now-playing-toggle', 'now-playing-skip', 'now-playing-delete']) $(id).disabled = !np;
+
+  const sourceBtn = $('now-playing-source');
+  if (!np) {
+    $('now-playing-label').textContent = 'Nada tocando';
+    $('now-playing-title').textContent = 'Escolha uma lista e toque uma música';
+    $('now-playing-artist').textContent = '';
+    sourceBtn.hidden = true;
+    setCover($('now-playing-cover'), null);
+    $('now-playing-toggle-icon').setAttribute('href', `${ICONS}#play`);
+    $('now-playing-progress').style.width = '0%';
+    $('now-playing-time').textContent = '0:00';
+    $('now-playing-duration').textContent = '0:00';
+    $('now-playing-next-delete').hidden = true;
+    return;
+  }
 
   $('now-playing-title').textContent = np.nome || '—';
   $('now-playing-artist').textContent = np.artista || '—';
-  const cover = $('now-playing-cover');
-  if (np.capaUrl) { cover.src = np.capaUrl; cover.hidden = false; } else { cover.removeAttribute('src'); cover.hidden = true; }
+  setCover($('now-playing-cover'), np.capaUrl);
 
   const label = snap.paused ? (snap.online || !snap.ownerId ? 'Pausada' : 'Player Oficial offline') : 'Tocando agora';
   $('now-playing-label').textContent = label;
-  $('now-playing-toggle').textContent = snap.paused ? '▶' : '⏸';
+  $('now-playing-toggle-icon').setAttribute('href', `${ICONS}#${snap.paused ? 'play' : 'pause'}`);
   $('now-playing-toggle').title = snap.paused ? 'Continuar' : 'Pausar';
 
+  const fonte = findContext(np.contextId);
+  sourceBtn.hidden = !fonte;
+  if (fonte) {
+    sourceBtn.textContent = `· ${fonte.nome}`;
+    sourceBtn.dataset.contextId = String(fonte.id);
+  }
+
   const next = snap.next;
-  $('now-playing-next-title').textContent = next ? next.nome : '—';
-  $('now-playing-next-artist').textContent = next ? next.artista : (np ? 'fim da lista' : '—');
-  const nextCover = $('now-playing-next-cover');
-  if (next && next.capaUrl) { nextCover.src = next.capaUrl; nextCover.hidden = false; } else { nextCover.removeAttribute('src'); nextCover.hidden = true; }
+  $('now-playing-next-title').textContent = next ? next.nome : 'Fim da lista';
+  $('now-playing-next-artist').textContent = next ? next.artista : 'depois desta, o som para';
+  setCover($('now-playing-next-cover'), next && next.capaUrl);
   $('now-playing-next-delete').hidden = !next;
 
   updateProgressUi();
@@ -257,218 +380,463 @@ function updateProgressUi() {
   if (fill) fill.style.width = `${pct}%`;
 }
 
-// Rótulo do botão principal da linha que está tocando (Pausar/Continuar)
+// Estado da música tocando e da próxima nas linhas da lista, sem redesenhar a lista
 function renderRowStates() {
   const paused = Boolean(snap && snap.paused);
-  document.querySelectorAll('.track-row[data-status="tocando"] [data-row-play]').forEach((btn) => {
-    btn.textContent = paused ? '▶ Continuar' : '⏸ Pausar';
-  });
+  const playingRow = tracksEl.querySelector('.track.is-playing');
+  if (playingRow) {
+    const use = playingRow.querySelector('[data-row-icon]');
+    if (use) use.setAttribute('href', `${ICONS}#${paused ? 'play' : 'pause'}`);
+    const eq = playingRow.querySelector('.eq');
+    if (eq) eq.classList.toggle('eq--paused', paused);
+  }
+
+  const nextId = snap && snap.next ? String(snap.next.id) : null;
+  const prevNext = tracksEl.querySelector('.track.is-next');
+  if (prevNext && prevNext.dataset.id !== nextId) prevNext.classList.remove('is-next');
+  if (nextId) {
+    const row = tracksEl.querySelector(`.track[data-id="${nextId}"]`);
+    if (row) row.classList.add('is-next');
+  }
 }
+
+// --------------------------------------------- renderização: conexão e Player Oficial
 
 function renderStatus() {
-  let html;
+  let connState;
+  let connText;
+  if (!spotifyChecked) { connState = 'checking'; connText = 'Verificando Spotify…'; }
+  else if (!spotifyConnected) { connState = 'off'; connText = 'Spotify desconectado'; }
+  else { connState = 'ok'; connText = 'Spotify conectado'; }
+  connEl.dataset.state = connState;
+  connTextEl.textContent = connText;
+  connEl.title = connText;
+
+  let sub;
+  if (isOfficial) sub = playerError ? 'erro no player' : sdkDeviceId ? 'o som sai desta tela' : 'carregando o player…';
+  else if (officialOwnerId) sub = snap && snap.online ? 'o som sai de outra tela' : snap && !snap.deviceReady ? 'outra tela carregando…' : 'outra tela, offline';
+  else sub = 'nenhuma tela tocando';
+  officialBtn.setAttribute('aria-checked', String(isOfficial));
+  officialSubEl.textContent = sub;
+
+  renderAlert();
+}
+
+let alertSig = '';
+function renderAlert() {
+  let a = null;
   if (!spotifyChecked) {
-    html = 'verificando conexão com o Spotify…';
+    a = null;
   } else if (!spotifyConnected) {
-    html = 'Spotify ainda não conectado.';
+    a = {
+      kind: 'warn',
+      text: '<strong>O Spotify não está conectado.</strong> Conecte a conta Premium da academia para o som tocar.',
+      actions: [{ label: 'Conectar Spotify', href: '/api/spotify/login' }],
+    };
   } else if (isOfficial) {
-    if (playerError) html = playerError;
-    else if (sdkDeviceId) html = 'Spotify conectado — <strong>player pronto ✓</strong> (o som sai desta tela)';
-    else html = 'Spotify conectado — <strong>carregando player…</strong>';
+    if (playerError) {
+      a = { kind: 'danger', text: playerError, actions: playerErrorReconnect ? [{ label: 'Reconectar Spotify', href: '/api/spotify/login' }] : [] };
+    } else if (!sdkDeviceId) {
+      a = { kind: 'info', icon: 'info', text: 'Carregando o player do Spotify nesta tela…' };
+    }
   } else if (officialOwnerId) {
-    if (snap && snap.online) html = 'Spotify conectado — <strong>o som toca em outra tela</strong> (esta só controla)';
-    else if (snap && !snap.deviceReady) html = 'Spotify conectado — <strong>o Player Oficial está carregando…</strong>';
-    else html = 'Spotify conectado — <strong>o Player Oficial está offline</strong>. Abra a tela oficial ou ative "Player Oficial" aqui.';
+    if (snap && snap.online) a = null;
+    else if (snap && !snap.deviceReady) a = { kind: 'info', icon: 'info', text: 'O Player Oficial está carregando em outra tela…' };
+    else {
+      a = {
+        kind: 'warn',
+        text: '<strong>O Player Oficial está offline:</strong> a tela que toca o som foi fechada ou recarregada. Abra essa tela de novo ou passe o som para esta.',
+        actions: [{ label: 'Tocar nesta tela', act: 'official-on' }],
+      };
+    }
   } else {
-    html = 'Spotify conectado — <strong>nenhuma tela é o Player Oficial</strong>. Ative "Player Oficial: ON" na tela que vai tocar.';
+    a = {
+      kind: 'warn',
+      text: '<strong>Nenhuma tela está tocando o som.</strong> Ligue o Player Oficial na tela conectada à caixa de som.',
+      actions: [{ label: 'Tocar nesta tela', act: 'official-on' }],
+    };
   }
-  spotifyStatusEl.innerHTML = html;
 
-  spotifyConnectBtn.hidden = !spotifyChecked || spotifyConnected;
-  spotifyDisconnectBtn.hidden = !spotifyConnected;
-  officialBtn.textContent = `Player Oficial: ${isOfficial ? 'ON' : 'OFF'}`;
-  officialBtn.setAttribute('aria-pressed', String(isOfficial));
+  const sig = JSON.stringify(a);
+  if (sig === alertSig) return;
+  alertSig = sig;
+  alertEl.hidden = !a;
+  if (!a) return;
+  alertEl.dataset.kind = a.kind;
+  $('alert-icon').setAttribute('href', `${ICONS}#${a.icon || 'alert'}`);
+  $('alert-text').innerHTML = a.text;
+  $('alert-actions').innerHTML = (a.actions || [])
+    .map((act) => act.href
+      ? `<a class="btn btn--primary btn--sm" href="${act.href}">${escapeHtml(act.label)}</a>`
+      : `<button class="btn btn--primary btn--sm" data-alert-act="${act.act}">${escapeHtml(act.label)}</button>`)
+    .join('');
 }
 
-function renderTrackRow(item) {
-  const isPlaying = item.status === 'tocando';
-  const isPlayed = item.status === 'tocada';
-  const paused = isPlaying && snap && snap.paused;
+alertEl.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-alert-act]');
+  if (b && b.dataset.alertAct === 'official-on' && !isOfficial) toggleOfficial();
+});
 
-  const playLabel = isPlaying ? (paused ? '▶ Continuar' : '⏸ Pausar') : isPlayed ? '↺ Tocar de novo' : '▶ Tocar';
-  let secondary = '';
-  if (isPlaying) {
-    secondary = '<button class="btn btn--ghost" data-skip title="Pular para a próxima música">Pular ⏭</button>';
-  } else if (isPlayed) {
-    secondary = `<button class="btn btn--ghost" data-action="pendente" data-id="${item.id}">colocar na fila</button>`;
-  }
+// ------------------------------------------------------------ renderização: biblioteca
 
-  return `
-    <div class="track-row" data-status="${escapeHtml(item.status)}" data-id="${item.id}" data-track-id="${escapeHtml(item.track_id)}">
-      ${item.capa_url ? `<img class="track-row__cover" src="${escapeHtml(item.capa_url)}" alt="" loading="lazy" />` : '<div class="track-row__cover"></div>'}
-      <div class="track-row__info">
-        <div class="track-row__name">${escapeHtml(item.nome)}</div>
-        <div class="track-row__artist">
-          ${escapeHtml(item.artista)}
-          ${item.matricula ? `<span class="track-row__matricula" title="Sugerido pelo aluno de matrícula ${escapeHtml(item.matricula)}">👤 ${escapeHtml(item.matricula)}</span>` : ''}
-        </div>
-      </div>
-      <div class="track-progress">
-        <div class="track-progress__fill" id="progress-${item.id}"></div>
-      </div>
-      <div class="track-row__duration">${fmtDuration(Number(item.duracao_ms))}</div>
-      <div class="track-row__actions">
-        <button class="btn btn--primary" data-row-play="${item.id}">${playLabel}</button>
-        ${secondary}
-        <a class="btn btn--ghost" href="https://open.spotify.com/search/${encodeURIComponent(item.nome + ' ' + item.artista)}" target="_blank" rel="noopener" title="Abrir busca no Spotify (manual)">↗</a>
-        <button class="btn btn--danger" data-action="removida" data-id="${item.id}">Remover</button>
-      </div>
+function ctxMeta(ctx) {
+  const parts = [`${ctx.naFila} na fila`];
+  if (ctx.gymusic_periodo) parts.push(`${ctx.hora_inicio}–${ctx.hora_fim}`);
+  if (ctx.aleatorio) parts.push('aleatório');
+  return parts.join(' · ');
+}
+
+let libSig = '';
+function renderLibrary(force) {
+  if (!lastQueue) return;
+  const playingCtx = snap && snap.nowPlaying ? snap.nowPlaying.contextId : null;
+  const paused = Boolean(snap && snap.paused);
+  const sig = JSON.stringify([lastQueue.contexts, lastQueue.viewingContextId, playingCtx, paused, libFilter]);
+  if (!force && sig === libSig) return;
+  libSig = sig;
+
+  const f = normalize(libFilter);
+  const contexts = lastQueue.contexts.filter((c) => !f || normalize(c.nome).includes(f));
+  const item = (ctx) => {
+    const kind = contextKind(ctx);
+    const selected = ctx.id === lastQueue.viewingContextId;
+    const playing = ctx.id === playingCtx;
+    let end = '';
+    if (playing) end = `<span class="eq ${paused ? 'eq--paused' : ''}" title="${paused ? 'Pausada' : 'Tocando agora'}"><span></span><span></span><span></span><span></span></span>`;
+    else if (kind === 'pedidos' && ctx.naFila) end = `<span class="badge tnum" title="${ctx.naFila} na fila">${ctx.naFila}</span>`;
+    return `
+      <button class="lib-item ${selected ? 'is-selected' : ''} ${playing ? 'is-playing' : ''}" data-open="${ctx.id}" style="--c:${escapeHtml(ctx.cor)}" ${selected ? 'aria-current="true"' : ''}>
+        <span class="lib-item__art">${icon(KIND_ICON[kind])}</span>
+        <span class="lib-item__text">
+          <span class="lib-item__name">${escapeHtml(ctx.nome)}</span>
+          <span class="lib-item__meta tnum">${escapeHtml(ctxMeta(ctx))}</span>
+        </span>
+        <span class="lib-item__end">${end}</span>
+      </button>`;
+  };
+
+  const groups = [['gymusic', 'Playlists Gymusic'], ['pedidos', 'Alunos'], ['lista', 'Minhas listas']];
+  const html = groups
+    .map(([kind, title]) => {
+      const items = contexts.filter((c) => contextKind(c) === kind);
+      return items.length ? `<div class="lib-group"><h3 class="lib-group__title">${title}</h3>${items.map(item).join('')}</div>` : '';
+    })
+    .join('');
+  libraryEl.innerHTML = html || `<div class="lib-empty">Nenhuma lista com “${escapeHtml(libFilter)}”.</div>`;
+  libCountEl.textContent = String(lastQueue.contexts.length);
+}
+
+// ------------------------------------------------------------ renderização: lista aberta
+
+let headSig = '';
+function renderDetailHead(force) {
+  const ctx = viewingCtx();
+  if (!ctx) { detailHead.innerHTML = ''; headSig = ''; return; }
+  const items = lastQueue.items;
+  const pend = items.filter((i) => i.status === 'pendente');
+  const played = items.filter((i) => i.status === 'tocada').length;
+  const totalMs = items.filter((i) => i.status !== 'tocada').reduce((s, i) => s + (Number(i.duracao_ms) || 0), 0);
+  const playingHere = Boolean(snap && snap.nowPlaying && snap.nowPlaying.contextId === ctx.id);
+  const paused = Boolean(snap && snap.paused);
+  const sig = JSON.stringify([ctx, pend.length, played, totalMs, playingHere, paused]);
+  if (!force && sig === headSig) return;
+  headSig = sig;
+
+  const kind = contextKind(ctx);
+  const eyebrow = kind === 'gymusic'
+    ? `${icon('sparkles', 'icon--sm')} Playlist automática · ${escapeHtml(ctx.hora_inicio)}–${escapeHtml(ctx.hora_fim)}`
+    : kind === 'pedidos'
+      ? `${icon('qr', 'icon--sm')} Sugestões dos alunos pelo QR code`
+      : `${icon('list', 'icon--sm')} Lista`;
+
+  const meta = [`<span><strong class="tnum">${ctx.naFila}</strong> na fila</span>`];
+  if (played) meta.push(`<span class="tnum">${played} já ${played === 1 ? 'tocada' : 'tocadas'} hoje</span>`);
+  if (totalMs) meta.push(`<span class="tnum">${fmtLong(totalMs)} de música</span>`);
+
+  const playBtn = playingHere
+    ? `<button class="btn btn--primary" data-list-toggle>${icon(paused ? 'play' : 'pause', 'icon--sm')} ${paused ? 'Continuar' : 'Pausar'}</button>`
+    : `<button class="btn btn--primary" data-play-list ${pend.length ? '' : 'disabled'} title="${ctx.aleatorio ? 'Toca uma música sorteada desta lista' : 'Toca a primeira música da fila'}">${icon('play', 'icon--sm')} Tocar lista</button>`;
+
+  detailHead.innerHTML = `
+    <div class="detail__art" style="--c:${escapeHtml(ctx.cor)}">${icon(KIND_ICON[kind])}</div>
+    <div class="detail__info">
+      <div class="detail__eyebrow">${eyebrow}</div>
+      <h1 class="detail__title">${escapeHtml(ctx.nome)}</h1>
+      <div class="detail__meta">${meta.join('')}</div>
     </div>
-  `;
-}
-
-// Quadro das playlists Gymusic: o perfil do período que montou a lista e o botão para atualizar.
-function renderGymusicInfo(ctx) {
-  const info = ctx.gymusic_info;
-  const curating = curatingContexts.has(ctx.id);
-  const btn = `<button class="btn btn--ghost" data-gymusic-update="${escapeHtml(ctx.gymusic_periodo)}" data-ctx="${ctx.id}" ${curating ? 'disabled' : ''} title="Lê o perfil de quem treina neste período no GymFit e completa a playlist (nada é apagado; música excluída não volta)">${curating ? 'Atualizando… (até 1 min)' : 'Atualizar pelo perfil'}</button>`;
-  if (!info) {
-    return `<div class="gymusic-info"><div>🎯 Playlist montada automaticamente pelo perfil de quem treina neste período (GymFit). Ainda não foi montada.</div>${btn}</div>`;
-  }
-  const quando = new Date(info.atualizado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-  const fonte = info.fonte === 'gymfit'
-    ? `Perfil do GymFit (últimos ${info.dias} dias${info.visitas ? `, ${info.visitas} visitas` : ''})`
-    : `GymFit indisponível, perfil padrão da academia${info.motivo ? ` — ${escapeHtml(info.motivo)}` : ''}`;
-  const estilos = (info.estilos || []).filter((e) => e.pct >= 3).map((e) => `${escapeHtml(e.nome)} ${e.pct}%`).join(' · ');
-  const renovada = info.renovado_em
-    ? ` · última renovação ${new Date(info.renovado_em).toLocaleDateString('pt-BR')}`
-    : '';
-  return `<div class="gymusic-info">
-      <div>🎯 <strong>${fonte}:</strong> ${info.feminino_pct}% mulheres · idade mediana ${info.idade_mediana ?? '—'} anos</div>
-      <div class="gymusic-info__estilos">Estilos: ${estilos}</div>
-      <div class="gymusic-info__rodape">${info.total} de ${info.alvo} músicas${info.incompleta ? ' (ainda completando: continua na próxima atualização)' : ''} · atualizada em ${quando} · todo dia à meia-noite ela se completa sozinha e toda segunda às 03:30 troca 30% das músicas${renovada} ${btn}</div>
+    <div class="detail__actions">
+      ${playBtn}
+      <button class="toggle-chip" data-random-context="${ctx.id}" aria-pressed="${ctx.aleatorio ? 'true' : 'false'}"
+              title="Tocar as músicas desta lista em ordem aleatória (vale para todas as telas)">${icon('shuffle', 'icon--sm')} Aleatório</button>
+      <button class="btn btn--secondary btn--icon" data-list-menu="${ctx.id}" aria-haspopup="menu" aria-expanded="false" title="Mais opções da lista">
+        ${icon('more')}<span class="visually-hidden">Mais opções da lista</span>
+      </button>
     </div>`;
 }
 
-let stripsSig = '';
-function renderStrips(force) {
-  const data = lastQueue;
-  if (!data) return;
-  const sig = JSON.stringify([data, [...clearingContexts], [...curatingContexts]]);
-  if (!force && sig === stripsSig) return;
-  stripsSig = sig;
+// Quadro das playlists Gymusic: o perfil do período que montou a lista e o botão para atualizar.
+let gmSig = '';
+function renderGymusic(force) {
+  const ctx = viewingCtx();
+  if (!ctx || !ctx.gymusic_periodo) {
+    if (gmSig) { detailGymusic.innerHTML = ''; gmSig = ''; }
+    return;
+  }
+  const curating = curatingContexts.has(ctx.id);
+  const sig = JSON.stringify([ctx.id, ctx.gymusic_info, curating, gymusicOpen]);
+  if (!force && sig === gmSig) return;
+  gmSig = sig;
 
-  activeBanner.textContent = data.activeContext ? data.activeContext.nome : 'nenhum contexto configurado';
+  const info = ctx.gymusic_info;
+  const btn = `<button class="btn btn--secondary btn--sm" data-gymusic-update="${escapeHtml(ctx.gymusic_periodo)}" data-ctx="${ctx.id}" ${curating ? 'disabled' : ''}
+      title="Lê o perfil de quem treina neste período no GymFit e completa a playlist (nada é apagado; música excluída não volta)">
+      ${icon('refresh', 'icon--sm')} ${curating ? 'Atualizando… (até 1 min)' : 'Atualizar pelo perfil'}</button>`;
 
-  strips.innerHTML = data.contexts
-    .map((ctx) => {
-      const isViewing = ctx.id === data.viewingContextId;
-      const isActiveContext = data.activeContext && ctx.id === data.activeContext.id;
-      const clearing = clearingContexts.has(ctx.id);
-      const clearBtn = `<button class="btn btn--danger" style="margin-left: 8px" data-clear-context="${ctx.id}" ${clearing ? 'disabled' : ''} title="Exclui para sempre todas as músicas desta lista">${clearing ? 'Excluindo…' : 'Excluir todas as músicas'}</button>`;
+  if (!info) {
+    detailGymusic.innerHTML = `
+      <div class="gm"><div class="gm__head">
+        <div class="gm__toggle" style="cursor:default"><span class="gm__icon">${icon('sparkles')}</span>
+          <span class="gm__head-text"><strong>Montada pelo perfil de quem treina neste período</strong><span>Ainda não foi montada. Use "Atualizar pelo perfil".</span></span></div>
+        ${btn}
+      </div></div>`;
+    return;
+  }
 
-      const body = isViewing
-        ? `<div class="strip__body" data-body>
-             ${ctx.gymusic_periodo ? renderGymusicInfo(ctx) : ''}
-             ${data.items.length ? data.items.map(renderTrackRow).join('') : '<div class="empty-row">Nenhuma música na fila ainda.' + (isActiveContext ? ' Compartilhe o QR code com os alunos.' : '') + '</div>'}
-           </div>`
-        : '<div class="strip__body" hidden></div>';
+  const real = info.fonte === 'gymfit';
+  const resumo = [
+    `${Math.round(info.feminino_pct)}% mulheres`,
+    info.idade_mediana != null ? `idade mediana ${info.idade_mediana}` : null,
+    `${info.total} de ${info.alvo} músicas`,
+  ].filter(Boolean).join(' · ');
 
-      return `
-        <div class="strip ${isActiveContext ? 'strip--active' : ''}" style="--strip-color:${escapeHtml(ctx.cor)}" data-context-id="${ctx.id}">
-          <div class="strip__header" data-toggle="${ctx.id}">
-            <span class="strip__name">${escapeHtml(ctx.nome)}${ctx.gymusic_periodo ? ' <span class="gymusic-badge" title="Montada pelo perfil do período (GymFit). Na virada do período, o Auto-DJ passa para a playlist do novo período.">🎯 ' + escapeHtml(ctx.hora_inicio) + '–' + escapeHtml(ctx.hora_fim) + '</span>' : ''}</span>
-            <span class="strip__meta">
-              <span class="level">${levelDots(ctx.naFila)}</span>
-              <span class="strip__count">${ctx.naFila} na fila</span>
-              <label class="toggle-random" title="Tocar as músicas desta lista de forma aleatória (vale para todas as telas)">
-                <input type="checkbox" data-random-context="${ctx.id}" class="random-checkbox" ${ctx.aleatorio ? 'checked' : ''} />
-                <span class="random-label">Tocar Aleatório</span>
-              </label>
-              ${clearBtn}
-            </span>
-          </div>
-          ${body}
-        </div>
-      `;
-    })
+  const estilos = (info.estilos || []).filter((e) => e.pct > 0);
+  const bar = estilos.map((e, i) => `<span style="width:${e.pct}%;background:${CORES_ESTILO[i % CORES_ESTILO.length]}" title="${escapeHtml(e.nome)} ${e.pct}%"></span>`).join('');
+  const legend = estilos
+    .filter((e) => e.pct >= 3)
+    .map((e) => `<li><i style="background:${CORES_ESTILO[estilos.indexOf(e) % CORES_ESTILO.length]}"></i>${escapeHtml(e.nome)} <b>${e.pct}%</b></li>`)
     .join('');
+  const quando = new Date(info.atualizado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  const renovada = info.renovado_em ? ` Última renovação: ${new Date(info.renovado_em).toLocaleDateString('pt-BR')}.` : '';
+  const completo = Math.min(100, Math.round((info.total / (info.alvo || 1)) * 100));
 
-  renderContextEditor(data.contexts);
-  renderSelects(data.contexts, data.activeContext);
+  detailGymusic.innerHTML = `
+    <div class="gm">
+      <div class="gm__head">
+        <button class="gm__toggle" data-gm-toggle aria-expanded="${gymusicOpen}">
+          <span class="gm__icon">${icon('sparkles')}</span>
+          <span class="gm__head-text">
+            <strong>Perfil do período: ${escapeHtml(resumo)}</strong>
+            <span>${real ? `GymFit · últimos ${info.dias} dias${info.visitas ? ` · ${info.visitas.toLocaleString('pt-BR')} visitas` : ''}` : 'GymFit indisponível: perfil padrão da academia'}</span>
+          </span>
+          ${icon('chevron-down', 'gm__chev')}
+        </button>
+        ${btn}
+      </div>
+      <div class="gm__body" ${gymusicOpen ? '' : 'hidden'}>
+        ${real ? '' : `<p class="gm__warn">${icon('alert', 'icon--sm')}<span>O GymFit não respondeu, então a playlist usa o perfil padrão da academia${info.motivo ? ` (${escapeHtml(info.motivo)})` : ''}.</span></p>`}
+        <div class="stats">
+          <div class="stat"><div class="stat__value">${Math.round(info.feminino_pct)}%</div><div class="stat__label">mulheres</div></div>
+          <div class="stat"><div class="stat__value">${info.idade_mediana ?? '—'}</div><div class="stat__label">idade mediana</div></div>
+          <div class="stat"><div class="stat__value">${info.total}<small> / ${info.alvo}</small></div><div class="stat__label">músicas${info.incompleta ? ' (completando)' : ''}</div><div class="meter"><span style="width:${completo}%"></span></div></div>
+        </div>
+        ${estilos.length ? `<div class="mix"><p class="mix__title">Mistura de estilos</p><div class="mix__bar">${bar}</div><ul class="mix__legend">${legend}</ul></div>` : ''}
+        <p class="gm__foot">Atualizada em ${quando}. Todo dia à meia-noite ela se completa sozinha e toda segunda às 03:30 troca 30% das músicas.${renovada}${info.incompleta ? ' Ainda está completando: continua na próxima atualização.' : ''}</p>
+      </div>
+    </div>`;
+}
+
+function renderTrackRow(item, n) {
+  const st = item.status;
+  const paused = Boolean(snap && snap.paused);
+  const playLabel = st === 'tocando' ? (paused ? 'Continuar' : 'Pausar') : st === 'tocada' ? 'Tocar de novo' : 'Tocar agora';
+  const playIcon = st === 'tocando' && !paused ? 'pause' : 'play';
+  const marker = n || (st === 'tocada' ? '✓' : '•');
+  const m = item.matricula ? escapeHtml(item.matricula) : '';
+
+  return `
+    <div class="track ${st === 'tocando' ? 'is-playing' : ''} ${st === 'tocada' ? 'is-played' : ''}" data-status="${escapeHtml(st)}" data-id="${item.id}" data-track-id="${escapeHtml(item.track_id)}">
+      <button class="track__play" data-row-play="${item.id}" title="${playLabel}" aria-label="${escapeHtml(`${playLabel}: ${item.nome}`)}">
+        <span class="track__n">${marker}</span>
+        ${EQ_HTML}
+        <svg class="icon" aria-hidden="true"><use data-row-icon href="${ICONS}#${playIcon}"/></svg>
+      </button>
+      ${item.capa_url ? `<img class="track__cover" src="${escapeHtml(item.capa_url)}" alt="" loading="lazy" />` : '<div class="track__cover"></div>'}
+      <div class="track__info">
+        <div class="track__name" title="${escapeHtml(item.nome)}">${escapeHtml(item.nome)}</div>
+        <div class="track__artist">
+          <span>${escapeHtml(item.artista)}</span>
+          ${m ? `<span class="tag tag--student" title="Sugerida pelo aluno de matrícula ${m}">${icon('user')}${m}</span>` : ''}
+          <span class="tag tag--next">Próxima</span>
+        </div>
+      </div>
+      <div class="track__dur">${fmtDuration(Number(item.duracao_ms))}</div>
+      <div class="track__actions">
+        ${st === 'tocando' ? `<button class="btn btn--ghost btn--icon btn--sm" data-skip title="Pular para a próxima">${icon('skip', 'icon--sm')}</button>` : ''}
+        ${st === 'tocada' ? `<button class="btn btn--ghost btn--icon btn--sm" data-action="pendente" data-id="${item.id}" title="Voltar para a fila">${icon('undo', 'icon--sm')}</button>` : ''}
+        <a class="btn btn--ghost btn--icon btn--sm" href="https://open.spotify.com/search/${encodeURIComponent(item.nome + ' ' + item.artista)}" target="_blank" rel="noopener" title="Abrir busca no Spotify (manual)">${icon('external', 'icon--sm')}</a>
+        <button class="btn btn--ghost btn--icon btn--sm" data-action="removida" data-id="${item.id}" title="Excluir da lista (para sempre)">${icon('trash', 'icon--sm')}</button>
+      </div>
+      ${st === 'tocando' ? `<div class="track__progress"><div id="progress-${item.id}"></div></div>` : ''}
+    </div>`;
+}
+
+function emptyState(iconName, title, text) {
+  return `<div class="empty">${icon(iconName)}<strong>${title}</strong>${text}</div>`;
+}
+
+function moreButton(kind, remaining) {
+  return `<div class="track-more"><button class="btn btn--ghost btn--sm" data-more="${kind}">Mostrar mais ${Math.min(ROW_PAGE, remaining)} <span class="tnum">(faltam ${remaining})</span></button></div>`;
+}
+
+function resetRowLimits() {
+  pendLimit = ROW_PAGE;
+  playedLimit = ROW_PAGE;
+}
+
+function showMore(kind) {
+  if (kind === 'played') playedLimit += ROW_PAGE;
+  else pendLimit += ROW_PAGE;
+  renderTracks(true);
+}
+
+// O botão "Mostrar mais" da fila se aperta sozinho quando chega perto da tela (rolagem contínua)
+function observeMore() {
+  if (moreObserver) moreObserver.disconnect();
+  const el = tracksEl.querySelector('[data-more="pend"]');
+  if (!el || !('IntersectionObserver' in window)) return;
+  moreObserver = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting)) {
+      moreObserver.disconnect();
+      showMore('pend');
+    }
+  }, { rootMargin: '600px 0px' });
+  moreObserver.observe(el);
+}
+
+let tracksSig = '';
+function renderTracks(force) {
+  const ctx = viewingCtx();
+  if (!ctx) { tracksEl.innerHTML = ''; tracksSig = ''; return; }
+  const sig = JSON.stringify([ctx.id, ctx.aleatorio, lastQueue.items, trackFilter, playedOpen, pendLimit, playedLimit]);
+  if (!force && sig === tracksSig) return;
+  tracksSig = sig;
+
+  const items = lastQueue.items;
+  const kind = contextKind(ctx);
+  if (!items.length) {
+    tracksEl.innerHTML = kind === 'pedidos'
+      ? emptyState('qr', 'Nenhum pedido na fila', 'Mostre o QR code aos alunos: as sugestões deles aparecem aqui.')
+      : emptyState('music', 'Lista vazia', 'Use <strong>Adicionar músicas</strong> para buscar no catálogo ou colar uma lista inteira.');
+    return;
+  }
+
+  const f = normalize(trackFilter);
+  const match = (i) => !f || normalize(`${i.nome} ${i.artista} ${i.matricula || ''}`).includes(f);
+  const playing = items.filter((i) => i.status === 'tocando').filter(match);
+  const pendAll = items.filter((i) => i.status === 'pendente');
+  const pend = pendAll.map((it, idx) => [it, idx + 1]).filter(([it]) => match(it));
+  const playedAll = items.filter((i) => i.status === 'tocada');
+  const played = playedAll.filter(match);
+
+  if (f && !playing.length && !pend.length && !played.length) {
+    tracksEl.innerHTML = emptyState('search', 'Nada encontrado', `Nenhuma música desta lista combina com “${escapeHtml(trackFilter)}”.`);
+    return;
+  }
+
+  const count = (shown, total) => (f && shown !== total ? `${shown} de ${total}` : `${total}`);
+  let html = '';
+  if (playing.length) {
+    html += `<div class="track-section"><div class="track-section__head"><span>Tocando agora</span></div>${playing.map((i) => renderTrackRow(i)).join('')}</div>`;
+  }
+  if (pend.length || !f) {
+    const rows = pend.length
+      ? pend.slice(0, pendLimit).map(([i, n]) => renderTrackRow(i, ctx.aleatorio ? null : n)).join('')
+        + (pend.length > pendLimit ? moreButton('pend', pend.length - pendLimit) : '')
+      : `<div class="empty">${icon('check')}<strong>Fila vazia</strong>Todas as músicas desta lista já tocaram hoje. Elas voltam para a fila à meia-noite.</div>`;
+    html += `<div class="track-section"><div class="track-section__head"><span>Na fila · <span class="tnum">${count(pend.length, pendAll.length)}</span>${ctx.aleatorio ? ' · ordem aleatória' : ''}</span></div>${rows}</div>`;
+  }
+  if (played.length) {
+    const open = playedOpen || Boolean(f);
+    html += `<div class="track-section">
+      <div class="track-section__head">
+        <button class="track-section__toggle" data-toggle-played aria-expanded="${open}">${icon('chevron-down', 'icon--sm')} Já tocadas hoje · <span class="tnum">${count(played.length, playedAll.length)}</span></button>
+        <span>voltam à fila à meia-noite</span>
+      </div>
+      ${open ? played.slice(0, playedLimit).map((i) => renderTrackRow(i)).join('') + (played.length > playedLimit ? moreButton('played', played.length - playedLimit) : '') : ''}
+    </div>`;
+  }
+  tracksEl.innerHTML = html;
+  observeMore();
   renderRowStates();
   updateProgressUi();
 }
 
+function renderDetail(force) {
+  renderDetailHead(force);
+  renderGymusic(force);
+  renderTracks(force);
+}
+
 let selectsSig = '';
-function renderSelects(contexts, activeContext) {
+let selectFollows = null;
+function renderSelects(contexts) {
   const sig = JSON.stringify(contexts.map((c) => [c.id, c.nome]));
-  if (sig === selectsSig) return;   // recriar as opções fecharia o menu aberto
-  selectsSig = sig;
-
-  const previousAdd = addContextSelect.value;
-  const previousImport = importContextSelect.value;
-  const options = contexts.map((c) => `<option value="${c.id}">${escapeHtml(c.nome)}</option>`).join('');
-
-  for (const [select, previous] of [[addContextSelect, previousAdd], [importContextSelect, previousImport]]) {
-    select.innerHTML = options;
-    if (contexts.some((c) => String(c.id) === previous)) select.value = previous;
-    else if (activeContext) select.value = String(activeContext.id);
+  if (sig !== selectsSig) {   // recriar as opções fecharia o menu aberto
+    selectsSig = sig;
+    const previous = addContextSelect.value;
+    const groups = [['gymusic', 'Playlists Gymusic'], ['pedidos', 'Alunos'], ['lista', 'Minhas listas']];
+    addContextSelect.innerHTML = groups
+      .map(([kind, title]) => {
+        const opts = contexts.filter((c) => contextKind(c) === kind).map((c) => `<option value="${c.id}">${escapeHtml(c.nome)}</option>`).join('');
+        return opts ? `<optgroup label="${title}">${opts}</optgroup>` : '';
+      })
+      .join('');
+    if (contexts.some((c) => String(c.id) === previous)) addContextSelect.value = previous;
+  }
+  // "Adicionar em" acompanha a lista aberta (dá para escolher outra depois)
+  if (lastQueue.viewingContextId && lastQueue.viewingContextId !== selectFollows) {
+    selectFollows = lastQueue.viewingContextId;
+    addContextSelect.value = String(selectFollows);
   }
 }
 
-let editorSig = '';
-let editorPending = null;
-function renderContextEditor(contexts) {
-  const sig = JSON.stringify(contexts.map((c) => [c.id, c.nome, c.ordem]));
-  if (sig === editorSig) return;
-  // Não troca os campos enquanto alguém está digitando um nome
-  if (contextEditor.contains(document.activeElement)) { editorPending = contexts; return; }
-  editorSig = sig;
-  editorPending = null;
-
-  contextEditor.innerHTML = contexts
-    .map((ctx) => {
-      const fixa = ctx.nome === NOME_LISTA_PEDIDOS;
-      const gymusic = Boolean(ctx.gymusic_periodo); // playlist Gymusic: pode renomear, não pode excluir
-      return `
-      <div class="ctx-edit-row" data-ctx-id="${ctx.id}" style="display:flex; gap:4px; align-items:center;">
-        <button class="btn btn--ghost" data-move-context="-1" title="Subir" style="padding: 4px; margin: 0; min-height: 0;">▲</button>
-        <button class="btn btn--ghost" data-move-context="1" title="Descer" style="padding: 4px; margin: 0; min-height: 0;">▼</button>
-        <input type="text" value="${escapeHtml(ctx.nome)}" data-field="nome" style="flex:1" ${fixa ? 'readonly title="Lista fixa: recebe os pedidos do QR code"' : ''} />
-        ${fixa || gymusic ? '<span style="width:30px"></span>' : `<button class="btn btn--danger" data-delete-context="${ctx.id}" title="Excluir contexto" style="padding: 4px 8px; margin: 0;">✕</button>`}
-      </div>`;
-    })
-    .join('');
+function renderAll(force) {
+  renderLibrary(force);
+  renderDetail(force);
+  renderSelects(lastQueue.contexts);
+  renderPlayer();
 }
-
-contextEditor.addEventListener('focusout', () => {
-  if (!editorPending) return;
-  setTimeout(() => {
-    if (editorPending && !contextEditor.contains(document.activeElement)) renderContextEditor(editorPending);
-  }, 0);
-});
 
 // ------------------------------------------------------------------- filas
 
 let queueInFlight = null;
 let queueDirty = false;
+let scrollDetailTop = false;
 function loadQueue() {
   if (queueInFlight) { queueDirty = true; return queueInFlight; }
   queueInFlight = (async () => {
     do {
       queueDirty = false;
-      const qs = viewingContextId ? `?contextId=${viewingContextId}` : '';
+      const asked = viewingContextId;
+      const qs = asked ? `?contextId=${asked}` : '';
       const r = await api('GET', `/api/queue${qs}`);
       if (!r.ok) break;
+      if (asked !== viewingContextId) { queueDirty = true; continue; } // trocou de lista no meio da consulta
       lastQueue = r.data;
       // lista aberta foi excluída em outra tela: volta para a padrão
       if (viewingContextId && !lastQueue.contexts.some((c) => c.id === viewingContextId)) {
         viewingContextId = null;
+        saveView(null);
         queueDirty = true;
         continue;
       }
-      renderStrips();
+      renderAll();
+      detailEl.classList.remove('is-loading');
+      if (scrollDetailTop) {
+        scrollDetailTop = false;
+        detailEl.scrollTop = 0;
+        if (window.matchMedia('(max-width: 759px)').matches) window.scrollTo(0, 0);
+      }
     } while (queueDirty);
   })().finally(() => { queueInFlight = null; });
   return queueInFlight;
@@ -493,61 +861,437 @@ async function control(method, url, body) {
   return r;
 }
 
-// -------------------------------------------------------------- eventos: listas
+function openList(id) {
+  if (!id) return;
+  const current = lastQueue ? lastQueue.viewingContextId : viewingContextId;
+  if (id !== current) {
+    trackFilter = '';
+    trackFilterInput.value = '';
+    playedOpen = false;
+    gymusicOpen = false;
+    resetRowLimits();
+    scrollDetailTop = true;
+    detailEl.classList.add('is-loading');
+  }
+  viewingContextId = id;
+  saveView(id);
+  workspaceEl.dataset.view = 'detail';
+  libraryEl.querySelectorAll('.lib-item').forEach((b) => b.classList.toggle('is-selected', Number(b.dataset.open) === id));
+  if (id === current && window.matchMedia('(max-width: 759px)').matches) window.scrollTo(0, 0);
+  loadQueue();
+}
 
-strips.addEventListener('click', async (e) => {
-  const clearBtn = e.target.closest('[data-clear-context]');
-  if (clearBtn) {
-    if (clearBtn.disabled) return;
-    const contextId = Number(clearBtn.dataset.clearContext);
-    const ctx = lastQueue && lastQueue.contexts.find((c) => c.id === contextId);
-    const nome = ctx ? ctx.nome : 'esta lista';
-    const tocandoAqui = snap && snap.nowPlaying && snap.nowPlaying.contextId === contextId;
-    const aviso = tocandoAqui ? `\n\nA música que está tocando agora vai parar.` : '';
-    if (!confirm(`Excluir TODAS as músicas de "${nome}"?\n\nElas saem da lista para sempre (não voltam no outro dia) e isso não pode ser desfeito.${aviso}`)) return;
+// Exclui uma música (para sempre) e oferece "Desfazer" por alguns segundos
+async function excluirMusica(item) {
+  const r = await control('PATCH', `/api/queue/${item.id}`, { status: 'removida' });
+  if (r.ok) {
+    toast(`“${item.nome}” foi excluída da lista.`, 'ok', {
+      action: {
+        label: 'Desfazer',
+        fn: async () => {
+          const u = await control('PATCH', `/api/queue/${item.id}`, { status: 'pendente' });
+          if (u.ok) toast(`“${item.nome}” voltou para a fila.`);
+        },
+      },
+    });
+  }
+  return r;
+}
 
-    clearingContexts.add(contextId);
-    renderStrips(true);
-    const r = await api('DELETE', `/api/queue/context/${contextId}`);
-    clearingContexts.delete(contextId);
-    if (r.ok) {
-      const n = r.data.excluidas || 0;
-      toast(n ? `${n} ${n === 1 ? 'música excluída' : 'músicas excluídas'} de "${nome}".` : `"${nome}" já estava vazia.`);
+// ---------------------------------------------------------------- menu flutuante
+
+let menuAnchor = null;
+let menuItems = [];
+
+function openMenu(anchor, items) {
+  if (menuAnchor === anchor && !menuEl.hidden) { closeMenu(); return; }
+  closeMenu();
+  menuItems = items;
+  menuEl.innerHTML = items
+    .map((it, i) => {
+      if (it === 'sep') return '<div class="menu__sep" role="separator"></div>';
+      if (it.note) return `<div class="menu__note">${it.note}</div>`;
+      if (it.href) {
+        return `<a class="menu__item" role="menuitem" href="${it.href}" ${it.target ? `target="${it.target}" rel="noopener"` : ''}>${icon(it.icon)}${escapeHtml(it.label)}</a>`;
+      }
+      return `<button class="menu__item ${it.danger ? 'menu__item--danger' : ''}" role="menuitem" data-i="${i}" ${it.disabled ? 'disabled' : ''}>${icon(it.icon)}${escapeHtml(it.label)}</button>`;
+    })
+    .join('');
+  menuEl.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  const mw = menuEl.offsetWidth;
+  const mh = menuEl.offsetHeight;
+  let left = Math.min(r.right - mw, window.innerWidth - mw - 8);
+  if (left < 8) left = 8;
+  let top = r.bottom + 6;
+  if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 6);
+  menuEl.style.left = `${left}px`;
+  menuEl.style.top = `${top}px`;
+  menuAnchor = anchor;
+  anchor.setAttribute('aria-expanded', 'true');
+  const first = menuEl.querySelector('.menu__item:not(:disabled)');
+  if (first) first.focus();
+}
+
+function closeMenu() {
+  if (menuEl.hidden) return;
+  menuEl.hidden = true;
+  if (menuAnchor) menuAnchor.setAttribute('aria-expanded', 'false');
+  menuAnchor = null;
+}
+
+menuEl.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-i]');
+  if (!b) {
+    if (e.target.closest('a')) closeMenu();
+    return;
+  }
+  const it = menuItems[Number(b.dataset.i)];
+  closeMenu();
+  if (it && it.action) it.action();
+});
+
+menuEl.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  e.preventDefault();
+  const items = [...menuEl.querySelectorAll('.menu__item:not(:disabled)')];
+  const i = items.indexOf(document.activeElement);
+  const next = e.key === 'ArrowDown' ? items[(i + 1) % items.length] : items[(i - 1 + items.length) % items.length];
+  if (next) next.focus();
+});
+
+document.addEventListener('pointerdown', (e) => {
+  if (!menuEl.hidden && !menuEl.contains(e.target) && !(menuAnchor && menuAnchor.contains(e.target))) closeMenu();
+});
+window.addEventListener('resize', closeMenu);
+document.addEventListener('scroll', (e) => { if (!menuEl.contains(e.target)) closeMenu(); }, true);
+
+// ---------------------------------------------------------------------- diálogo
+
+let modalResolve = null;
+let modalCollect = null;
+let modalReturnFocus = null;
+
+function openModal({ title, html, confirmLabel = 'Confirmar', danger = false, collect = null, focus = null }) {
+  closeMenu();
+  if (modalResolve) finishModal(null);
+  $('modal-title').textContent = title;
+  $('modal-body').innerHTML = html;
+  const confirmBtn = $('modal-confirm');
+  confirmBtn.textContent = confirmLabel;
+  confirmBtn.className = `btn ${danger ? 'btn--danger-solid' : 'btn--primary'}`;
+  modalCollect = collect;
+  modalReturnFocus = document.activeElement;
+  modalEl.hidden = false;
+  const target = focus ? $('modal-body').querySelector(focus) : danger ? $('modal-cancel') : confirmBtn;
+  if (target) target.focus();
+  return new Promise((resolve) => { modalResolve = resolve; });
+}
+
+function finishModal(value) {
+  const resolve = modalResolve;
+  modalResolve = null;
+  modalEl.hidden = true;
+  $('modal-body').innerHTML = '';
+  if (modalReturnFocus && modalReturnFocus.isConnected && modalReturnFocus.focus) modalReturnFocus.focus();
+  if (resolve) resolve(value);
+}
+
+function confirmModal() {
+  const value = modalCollect ? modalCollect() : true;
+  if (value === undefined) return; // formulário inválido: continua aberto
+  finishModal(value);
+}
+
+$('modal-confirm').addEventListener('click', confirmModal);
+modalEl.addEventListener('click', (e) => {
+  if (e.target.closest('[data-modal-cancel]')) finishModal(modalCollect ? null : false);
+  const sw = e.target.closest('[data-cor]');
+  if (sw) {
+    $('modal-body').querySelectorAll('[data-cor]').forEach((b) => b.setAttribute('aria-checked', String(b === sw)));
+  }
+});
+modalEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); confirmModal(); }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!modalEl.hidden) finishModal(modalCollect ? null : false);
+  else if (!menuEl.hidden) {
+    const anchor = menuAnchor;
+    closeMenu();
+    if (anchor) anchor.focus();
+  }
+});
+
+function confirmDialog(opts) {
+  return openModal({ ...opts, collect: null }).then(Boolean);
+}
+
+// Nome e cor de uma lista (nova ou existente)
+function listFormDialog({ title, nome = '', cor = null, confirmLabel, nomeFixo = false }) {
+  const atual = cor || CORES_LISTA[Math.floor(Math.random() * CORES_LISTA.length)];
+  const cores = CORES_LISTA.some((c) => c.toLowerCase() === atual.toLowerCase()) ? CORES_LISTA : [atual, ...CORES_LISTA];
+  const html = `
+    <label class="field">
+      <span class="field__label">Nome da lista</span>
+      <input class="input" id="lf-nome" maxlength="60" value="${escapeHtml(nome)}" placeholder="Ex.: Treino funcional" ${nomeFixo ? 'readonly' : ''} />
+    </label>
+    ${nomeFixo ? '<p class="hint">Esta lista recebe os pedidos do QR code, por isso o nome não muda.</p>' : ''}
+    <div class="field">
+      <span class="field__label">Cor</span>
+      <div class="swatches" role="radiogroup" aria-label="Cor da lista">
+        ${cores.map((c) => `<button type="button" class="swatch" role="radio" data-cor="${escapeHtml(c)}" style="--c:${escapeHtml(c)}" aria-checked="${c.toLowerCase() === atual.toLowerCase()}" aria-label="Cor ${escapeHtml(c)}"></button>`).join('')}
+      </div>
+    </div>`;
+  return openModal({
+    title,
+    html,
+    confirmLabel,
+    focus: nomeFixo ? null : '#lf-nome',
+    collect: () => {
+      const input = $('lf-nome');
+      const n = input.value.trim();
+      if (!n) { input.focus(); return undefined; }
+      const sel = $('modal-body').querySelector('[data-cor][aria-checked="true"]');
+      return { nome: n, cor: sel ? sel.dataset.cor : atual };
+    },
+  });
+}
+
+// ------------------------------------------------------------- ações das listas
+
+async function playList(ctx) {
+  const pend = lastQueue.items.filter((i) => i.status === 'pendente');
+  if (!pend.length) { toast('Não há músicas na fila desta lista.', 'erro'); return; }
+  const pick = ctx.aleatorio ? pend[Math.floor(Math.random() * pend.length)] : pend[0];
+  await control('POST', '/api/player/play', { itemId: pick.id });
+}
+
+async function clearList(ctx) {
+  const tocandoAqui = snap && snap.nowPlaying && snap.nowPlaying.contextId === ctx.id;
+  const ok = await confirmDialog({
+    title: 'Excluir todas as músicas?',
+    html: `<p>Todas as músicas de <strong>${escapeHtml(ctx.nome)}</strong> saem da lista <strong>para sempre</strong>: não voltam no outro dia, e isso não pode ser desfeito.</p>${tocandoAqui ? '<p>A música que está tocando agora é desta lista e vai parar.</p>' : ''}`,
+    confirmLabel: 'Excluir todas',
+    danger: true,
+  });
+  if (!ok) return;
+
+  clearingContexts.add(ctx.id);
+  const r = await api('DELETE', `/api/queue/context/${ctx.id}`);
+  clearingContexts.delete(ctx.id);
+  if (r.ok) {
+    const n = r.data.excluidas || 0;
+    toast(n ? `${n} ${n === 1 ? 'música excluída' : 'músicas excluídas'} de “${ctx.nome}”.` : `“${ctx.nome}” já estava vazia.`);
+  } else {
+    toast(r.data.erro || 'Não foi possível excluir as músicas.', 'erro');
+  }
+  await refreshAll();
+}
+
+async function deleteList(ctx) {
+  const ok = await confirmDialog({
+    title: 'Excluir esta lista?',
+    html: `<p>A lista <strong>${escapeHtml(ctx.nome)}</strong> e as ${ctx.naFila} músicas na fila dela são apagadas. Isso não pode ser desfeito.</p>`,
+    confirmLabel: 'Excluir lista',
+    danger: true,
+  });
+  if (!ok) return;
+  const r = await api('DELETE', `/api/contexts/${ctx.id}`);
+  if (r.ok) {
+    if (viewingContextId === ctx.id || (lastQueue && lastQueue.viewingContextId === ctx.id)) {
+      viewingContextId = null;
+      saveView(null);
+    }
+    toast(`Lista “${ctx.nome}” excluída.`);
+    await refreshAll();
+  } else {
+    toast(r.data.erro || 'Falha ao excluir a lista.', 'erro');
+  }
+}
+
+async function editList(ctx) {
+  const kind = contextKind(ctx);
+  const v = await listFormDialog({
+    title: kind === 'pedidos' ? 'Cor da lista' : 'Editar lista',
+    nome: ctx.nome,
+    cor: ctx.cor,
+    confirmLabel: 'Salvar',
+    nomeFixo: kind === 'pedidos',
+  });
+  if (!v) return;
+  const payload = { cor: v.cor };
+  if (v.nome !== ctx.nome) payload.nome = v.nome;
+  const r = await api('PATCH', `/api/contexts/${ctx.id}`, payload);
+  if (!r.ok) toast(r.data.erro || 'Não foi possível salvar a lista.', 'erro');
+  await loadQueue();
+}
+
+async function moveList(id, dir) {
+  const contexts = lastQueue.contexts;
+  const byKind = (k) => contexts.filter((c) => contextKind(c) === k).map((c) => c.id);
+  const mine = byKind('lista');
+  const i = mine.indexOf(id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= mine.length) return;
+  [mine[i], mine[j]] = [mine[j], mine[i]];
+  const r = await api('POST', '/api/contexts/reorder', { order: [...byKind('gymusic'), ...byKind('pedidos'), ...mine] });
+  if (!r.ok) toast('Não foi possível mudar a ordem.', 'erro');
+  await loadQueue();
+}
+
+function openListMenu(anchor, ctx) {
+  const kind = contextKind(ctx);
+  const mine = lastQueue.contexts.filter((c) => contextKind(c) === 'lista');
+  const idx = mine.findIndex((c) => c.id === ctx.id);
+  const items = [
+    { label: kind === 'pedidos' ? 'Mudar a cor' : 'Renomear ou mudar a cor', icon: 'pencil', action: () => editList(ctx) },
+  ];
+  if (kind === 'lista') {
+    items.push(
+      { label: 'Mover para cima', icon: 'arrow-up', disabled: idx <= 0, action: () => moveList(ctx.id, -1) },
+      { label: 'Mover para baixo', icon: 'arrow-down', disabled: idx === mine.length - 1, action: () => moveList(ctx.id, 1) },
+    );
+  }
+  items.push('sep', {
+    label: clearingContexts.has(ctx.id) ? 'Excluindo…' : 'Excluir todas as músicas',
+    icon: 'trash',
+    danger: true,
+    disabled: clearingContexts.has(ctx.id) || !lastQueue.items.length,
+    action: () => clearList(ctx),
+  });
+  if (kind === 'lista') items.push({ label: 'Excluir lista', icon: 'x', danger: true, action: () => deleteList(ctx) });
+  else if (kind === 'gymusic') items.push({ note: 'Playlist mantida pelo sistema: pode ser renomeada, mas não excluída.' });
+  else items.push({ note: 'Lista fixa: recebe os pedidos do QR code.' });
+  openMenu(anchor, items);
+}
+
+// -------------------------------------------------------------- eventos: biblioteca
+
+libraryEl.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-open]');
+  if (b) openList(Number(b.dataset.open));
+});
+
+libFilterInput.addEventListener('input', () => {
+  libFilter = libFilterInput.value;
+  renderLibrary(true);
+});
+
+$('detail-back').addEventListener('click', () => {
+  workspaceEl.dataset.view = 'list';
+  window.scrollTo(0, 0);
+});
+
+$('add-context-btn').addEventListener('click', async () => {
+  const v = await listFormDialog({ title: 'Nova lista', confirmLabel: 'Criar lista' });
+  if (!v) return;
+  const r = await api('POST', '/api/contexts', v);
+  if (r.ok) {
+    toast(`Lista “${v.nome}” criada.`);
+    openList(r.data.id);
+  } else {
+    toast(r.data.erro || 'Falha ao criar a lista.', 'erro');
+  }
+});
+
+// -------------------------------------------------------------- eventos: lista aberta
+
+detailHead.addEventListener('click', async (e) => {
+  const ctx = viewingCtx();
+  if (!ctx) return;
+
+  const playBtn = e.target.closest('[data-play-list]');
+  if (playBtn) {
+    playBtn.disabled = true;
+    try { await playList(ctx); } finally { playBtn.disabled = false; }
+    return;
+  }
+
+  const toggleBtn = e.target.closest('[data-list-toggle]');
+  if (toggleBtn) {
+    toggleBtn.disabled = true;
+    await control('POST', snap && snap.paused ? '/api/player/resume' : '/api/player/pause');
+    return;
+  }
+
+  const randomBtn = e.target.closest('[data-random-context]');
+  if (randomBtn) {
+    const checked = randomBtn.getAttribute('aria-pressed') !== 'true';
+    randomBtn.setAttribute('aria-pressed', String(checked));
+    randomBtn.disabled = true;
+    const r = await api('PATCH', `/api/contexts/${ctx.id}`, { aleatorio: checked });
+    randomBtn.disabled = false;
+    if (!r.ok) {
+      randomBtn.setAttribute('aria-pressed', String(!checked));
+      toast(r.data.erro || 'Não foi possível mudar o modo aleatório.', 'erro');
     } else {
-      toast(r.data.erro || 'Não foi possível excluir as músicas.', 'erro');
+      toast(checked ? `“${ctx.nome}” agora toca em ordem aleatória.` : `“${ctx.nome}” agora toca na ordem da fila.`);
     }
     await refreshAll();
-    renderStrips(true);
+    return;
+  }
+
+  const menuBtn = e.target.closest('[data-list-menu]');
+  if (menuBtn) openListMenu(menuBtn, ctx);
+});
+
+detailGymusic.addEventListener('click', async (e) => {
+  if (e.target.closest('[data-gm-toggle]')) {
+    gymusicOpen = !gymusicOpen;
+    renderGymusic(true);
     return;
   }
 
   const gymusicBtn = e.target.closest('[data-gymusic-update]');
-  if (gymusicBtn) {
-    if (gymusicBtn.disabled) return;
-    const contextId = Number(gymusicBtn.dataset.ctx);
-    curatingContexts.add(contextId);
-    renderStrips(true);
-    const r = await api('POST', '/api/gymusic/atualizar', { periodo: gymusicBtn.dataset.gymusicUpdate });
-    curatingContexts.delete(contextId);
-    if (r.ok) {
-      const p = r.data.playlists && r.data.playlists[gymusicBtn.dataset.gymusicUpdate];
-      const n = p && p.adicionadas ? p.adicionadas : 0;
-      toast(n ? `${n} ${n === 1 ? 'música nova entrou' : 'músicas novas entraram'} pelo perfil do período.` : 'A playlist já estava completa para o perfil atual.');
-      if (r.data.fonte !== 'gymfit') toast('GymFit indisponível: usei o perfil padrão da academia.', 'erro');
-    } else {
-      toast(r.data.erro || 'Não foi possível atualizar a playlist.', 'erro');
-    }
-    await refreshAll();
-    renderStrips(true);
+  if (!gymusicBtn || gymusicBtn.disabled) return;
+  const contextId = Number(gymusicBtn.dataset.ctx);
+  const periodo = gymusicBtn.dataset.gymusicUpdate;
+  curatingContexts.add(contextId);
+  renderGymusic(true);
+  const r = await api('POST', '/api/gymusic/atualizar', { periodo });
+  curatingContexts.delete(contextId);
+  if (r.ok) {
+    const p = r.data.playlists && r.data.playlists[periodo];
+    const n = p && p.adicionadas ? p.adicionadas : 0;
+    toast(n ? `${n} ${n === 1 ? 'música nova entrou' : 'músicas novas entraram'} pelo perfil do período.` : 'A playlist já estava completa para o perfil atual.');
+    if (r.data.fonte !== 'gymfit') toast('GymFit indisponível: usei o perfil padrão da academia.', 'erro');
+  } else {
+    toast(r.data.erro || 'Não foi possível atualizar a playlist.', 'erro');
+  }
+  await refreshAll();
+  renderGymusic(true);
+});
+
+let trackFilterTimer = null;
+trackFilterInput.addEventListener('input', () => {
+  clearTimeout(trackFilterTimer);
+  trackFilterTimer = setTimeout(() => {
+    trackFilter = trackFilterInput.value;
+    resetRowLimits();
+    renderTracks(true);
+  }, 120);
+});
+
+tracksEl.addEventListener('click', async (e) => {
+  const moreBtn = e.target.closest('[data-more]');
+  if (moreBtn) {
+    showMore(moreBtn.dataset.more);
     return;
   }
 
-  if (e.target.closest('.toggle-random')) return; // o checkbox trata no evento "change"
+  if (e.target.closest('[data-toggle-played]')) {
+    playedOpen = !playedOpen;
+    renderTracks(true);
+    return;
+  }
 
   const rowPlay = e.target.closest('[data-row-play]');
   if (rowPlay) {
     if (rowPlay.disabled) return;
-    const row = rowPlay.closest('.track-row');
+    const row = rowPlay.closest('.track');
     rowPlay.disabled = true;
     try {
       if (row.dataset.status === 'tocando') {
@@ -561,113 +1305,37 @@ strips.addEventListener('click', async (e) => {
     return;
   }
 
-  if (e.target.closest('[data-skip]')) {
-    const btn = e.target.closest('[data-skip]');
-    btn.disabled = true;
+  const skipBtn = e.target.closest('[data-skip]');
+  if (skipBtn) {
+    skipBtn.disabled = true;
     await control('POST', '/api/player/next');
     return;
   }
 
   const actionBtn = e.target.closest('[data-action]');
   if (actionBtn) {
+    if (actionBtn.disabled) return;
     actionBtn.disabled = true;
-    await control('PATCH', `/api/queue/${actionBtn.dataset.id}`, { status: actionBtn.dataset.action });
-    return;
-  }
-
-  // clique no cabeçalho (fora dos controles): abre/fecha a lista
-  const toggle = e.target.closest('[data-toggle]');
-  if (toggle && !e.target.closest('button, a, label, input')) {
-    const id = Number(toggle.dataset.toggle);
-    viewingContextId = lastQueue && lastQueue.viewingContextId === id ? null : id;
-    loadQueue();
-  }
-});
-
-strips.addEventListener('change', async (e) => {
-  if (!e.target.classList.contains('random-checkbox')) return;
-  const contextId = Number(e.target.dataset.randomContext);
-  const checked = e.target.checked;
-  const r = await api('PATCH', `/api/contexts/${contextId}`, { aleatorio: checked });
-  if (!r.ok) {
-    e.target.checked = !checked;
-    toast(r.data.erro || 'Não foi possível mudar o modo aleatório.', 'erro');
-  }
-  await refreshAll();
-});
-
-contextEditor.addEventListener('change', async (e) => {
-  const row = e.target.closest('[data-ctx-id]');
-  if (!row || e.target.readOnly) return;
-  const payload = {};
-  row.querySelectorAll('[data-field]').forEach((input) => {
-    payload[input.dataset.field] = input.value;
-  });
-  const r = await api('PATCH', `/api/contexts/${row.dataset.ctxId}`, payload);
-  if (!r.ok) toast(r.data.erro || 'Não foi possível renomear.', 'erro');
-  editorSig = ''; // força releitura do nome salvo
-  loadQueue();
-});
-
-contextEditor.addEventListener('click', async (e) => {
-  const moveBtn = e.target.closest('[data-move-context]');
-  if (moveBtn) {
-    const dir = parseInt(moveBtn.dataset.moveContext, 10);
-    const row = moveBtn.closest('.ctx-edit-row');
-    const allRows = Array.from(contextEditor.querySelectorAll('.ctx-edit-row'));
-    const index = allRows.indexOf(row);
-    if (index === -1) return;
-
-    if (dir === -1 && index > 0) {
-      contextEditor.insertBefore(row, allRows[index - 1]);
-    } else if (dir === 1 && index < allRows.length - 1) {
-      contextEditor.insertBefore(row, allRows[index + 2] || null);
+    const id = Number(actionBtn.dataset.id);
+    const item = lastQueue.items.find((i) => i.id === id) || { id, nome: 'A música' };
+    if (actionBtn.dataset.action === 'removida') {
+      await excluirMusica(item);
     } else {
-      return;
-    }
-
-    const newOrder = Array.from(contextEditor.querySelectorAll('.ctx-edit-row')).map((r) => Number(r.dataset.ctxId));
-    const r = await api('POST', '/api/contexts/reorder', { order: newOrder });
-    if (!r.ok) toast('Erro ao reordenar.', 'erro');
-    editorSig = '';
-    loadQueue();
-    return;
-  }
-
-  const deleteBtn = e.target.closest('[data-delete-context]');
-  if (deleteBtn) {
-    const id = Number(deleteBtn.dataset.deleteContext);
-    if (!confirm('Tem certeza que quer excluir este contexto? Todas as músicas na fila dele serão perdidas.')) return;
-    deleteBtn.disabled = true;
-    const r = await api('DELETE', `/api/contexts/${id}`);
-    if (r.ok) {
-      if (viewingContextId === id) viewingContextId = null;
-      editorSig = '';
-      await refreshAll();
-    } else {
-      toast(r.data.erro || 'Falha ao excluir.', 'erro');
-      deleteBtn.disabled = false;
+      const r = await control('PATCH', `/api/queue/${id}`, { status: actionBtn.dataset.action });
+      if (r.ok && actionBtn.dataset.action === 'pendente') toast(`“${item.nome}” voltou para a fila.`);
     }
   }
-});
-
-$('add-context-btn').addEventListener('click', async (e) => {
-  const btn = e.currentTarget;
-  btn.disabled = true;
-  btn.textContent = 'Adicionando...';
-  const r = await api('POST', '/api/contexts', {
-    nome: 'Nova Categoria',
-    cor: '#' + Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0'), // cor aleatória
-  });
-  if (r.ok) loadQueue();
-  else toast(r.data.erro || 'Falha ao criar contexto.', 'erro');
-  btn.disabled = false;
-  btn.textContent = '+ Novo Contexto';
 });
 
 // -------------------------------------------------- eventos: player (todas as telas)
 
 nowPlayingEl.addEventListener('click', async (e) => {
+  const source = e.target.closest('#now-playing-source');
+  if (source) {
+    openList(Number(source.dataset.contextId));
+    return;
+  }
+
   const btn = e.target.closest('[data-np-action]');
   if (!btn || btn.disabled || !snap || !snap.nowPlaying) return;
   const action = btn.dataset.npAction;
@@ -678,14 +1346,12 @@ nowPlayingEl.addEventListener('click', async (e) => {
     } else if (action === 'skip') {
       await control('POST', '/api/player/next');
     } else if (action === 'delete') {
-      if (!confirm(`Excluir "${snap.nowPlaying.nome}" da lista e tocar a próxima?`)) return;
-      await control('PATCH', `/api/queue/${snap.nowPlaying.id}`, { status: 'removida' });
+      await excluirMusica(snap.nowPlaying);
     } else if (action === 'delete-next' && snap.next) {
-      if (!confirm(`Excluir a próxima música ("${snap.next.nome}") da lista?`)) return;
-      await control('PATCH', `/api/queue/${snap.next.id}`, { status: 'removida' });
+      await excluirMusica(snap.next);
     }
   } finally {
-    btn.disabled = false;
+    btn.disabled = !snap || !snap.nowPlaying;
   }
 });
 
@@ -693,17 +1359,20 @@ nowPlayingEl.addEventListener('click', async (e) => {
 let volumeDragging = false;
 let volumeHoldUntil = 0;
 let volumeTimer = null;
+let volumeBeforeMute = 80;
 
-function volumeIcon(pct) {
-  if (pct === 0) return '🔇';
-  if (pct < 50) return '🔉';
-  return '🔊';
+function volumeIconName(pct) {
+  if (pct === 0) return 'volume-off';
+  if (pct < 50) return 'volume-low';
+  return 'volume';
 }
 
 function setVolumeUi(pct) {
   volumeSlider.value = String(pct);
+  volumeSlider.style.setProperty('--vol', `${pct}%`);
   volumeValueEl.textContent = `${pct}%`;
-  volumeIconEl.textContent = volumeIcon(pct);
+  volumeIconEl.setAttribute('href', `${ICONS}#${volumeIconName(pct)}`);
+  volumeMuteBtn.title = pct === 0 ? 'Voltar o som' : 'Silenciar';
 }
 
 function renderVolume() {
@@ -711,8 +1380,7 @@ function renderVolume() {
   setVolumeUi(snap.volume);
 }
 
-volumeSlider.addEventListener('input', () => {
-  const pct = Number(volumeSlider.value);
+function requestVolume(pct) {
   volumeDragging = true;
   setVolumeUi(pct);
   if (spotifyPlayer) spotifyPlayer.setVolume(pct / 100); // feedback imediato na tela oficial
@@ -724,6 +1392,18 @@ volumeSlider.addEventListener('input', () => {
     volumeHoldUntil = performance.now() + 2500; // dá tempo do servidor devolver o novo valor
     if (!r.ok) toast(r.data.erro || 'Não foi possível mudar o volume.', 'erro');
   }, 250);
+}
+
+volumeSlider.addEventListener('input', () => requestVolume(Number(volumeSlider.value)));
+
+volumeMuteBtn.addEventListener('click', () => {
+  const pct = Number(volumeSlider.value);
+  if (pct > 0) {
+    volumeBeforeMute = pct;
+    requestVolume(0);
+  } else {
+    requestVolume(volumeBeforeMute || 50);
+  }
 });
 
 // Na tela oficial, garante que o SDK está no volume combinado (caso o comando do Spotify não tenha chegado)
@@ -737,9 +1417,38 @@ async function syncOfficialVolume() {
   } catch { /* SDK ainda carregando */ }
 }
 
+// ------------------------------------------------------- configurações (conta)
+
+settingsBtn.addEventListener('click', () => {
+  const items = [
+    { note: `Conta do Spotify: <strong>${!spotifyChecked ? 'verificando…' : spotifyConnected ? 'conectada' : 'não conectada'}</strong>` },
+  ];
+  if (spotifyChecked && !spotifyConnected) {
+    items.push({ label: 'Conectar Spotify', icon: 'link', href: '/api/spotify/login' });
+  }
+  if (spotifyConnected) {
+    items.push({
+      label: 'Desconectar Spotify',
+      icon: 'logout',
+      danger: true,
+      action: async () => {
+        const ok = await confirmDialog({
+          title: 'Desconectar o Spotify?',
+          html: '<p>O som para em todas as telas até alguém conectar a conta da academia de novo.</p>',
+          confirmLabel: 'Desconectar',
+          danger: true,
+        });
+        if (ok) location.href = '/api/spotify/logout';
+      },
+    });
+  }
+  items.push('sep', { label: 'Abrir página do aluno', icon: 'external', href: '/sugerir', target: '_blank' });
+  openMenu(settingsBtn, items);
+});
+
 // ------------------------------------------------------- Player Oficial: ligar/desligar
 
-officialBtn.addEventListener('click', async () => {
+async function toggleOfficial() {
   officialBtn.disabled = true;
   const turningOn = !isOfficial;
   const r = await api(turningOn ? 'PUT' : 'DELETE', '/api/player/official', { clientId });
@@ -751,7 +1460,9 @@ officialBtn.addEventListener('click', async () => {
   if (channel) channel.postMessage({ t: 'changed' }); // avisa as outras abas deste navegador na hora
   await pollPlayer(true);                              // aplica o novo dono (liga/desliga o player local)
   if (turningOn) activatePlayerElement();
-});
+}
+
+officialBtn.addEventListener('click', toggleOfficial);
 
 function activatePlayerElement() {
   try {
@@ -764,6 +1475,7 @@ document.addEventListener('pointerdown', activatePlayerElement, { passive: true 
 function applyOfficialRole() {
   if (isOfficial) {
     playerError = null;
+    playerErrorReconnect = false;
     maybeStartPlayer();
   } else {
     stopLocalPlayer();
@@ -780,6 +1492,7 @@ function stopLocalPlayer() {
   lastSdk = null;
   prevSdk = null;
   playerError = null;
+  playerErrorReconnect = false;
 }
 
 // ------------------------------------------------------- Player Oficial: SDK do Spotify
@@ -840,6 +1553,7 @@ function maybeStartPlayer() {
     if (!mine()) return;
     sdkDeviceId = device_id;
     playerError = null;
+    playerErrorReconnect = false;
     registerDevice(device_id);
     renderStatus();
   });
@@ -850,8 +1564,8 @@ function maybeStartPlayer() {
   });
   player.addListener('authentication_error', () => {
     if (!mine()) return;
-    playerError = 'Erro de autenticação com o Spotify. Tente reconectar.';
-    spotifyConnectBtn.hidden = false;
+    playerError = '<strong>Erro de autenticação com o Spotify.</strong> Reconecte a conta da academia.';
+    playerErrorReconnect = true;
     renderStatus();
   });
   player.addListener('account_error', () => {
@@ -905,7 +1619,7 @@ function onSdkState(s) {
     snap.durationMs = s.duration;
     snap.paused = s.paused;
     snap.at = performance.now();
-    renderWidget();
+    renderPlayer();
     renderRowStates();
   }
   reportToServer(); // pausou, continuou ou trocou de faixa: as outras telas precisam saber já
@@ -987,12 +1701,25 @@ async function checkSpotifyStatus() {
 
 // ------------------------------------------------- adicionar música / importar
 
+document.querySelectorAll('[data-tab]').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('[data-tab]').forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+    document.querySelectorAll('[data-tabpanel]').forEach((p) => { p.hidden = p.dataset.tabpanel !== tab.dataset.tab; });
+    const focusEl = tab.dataset.tab === 'search' ? addSearchInput : importTextArea;
+    focusEl.focus();
+  });
+});
+
 let addDebounceTimer = null;
 let addLastQuery = '';
 
+function renderAddHint() {
+  addResultsEl.innerHTML = '<div class="add-hint">Busque no catálogo e adicione direto na lista escolhida acima.</div>';
+}
+
 function renderAddResults(resultados) {
   if (!resultados.length) {
-    addResultsEl.innerHTML = addLastQuery ? '<div class="empty-row">Nenhum resultado.</div>' : '';
+    addResultsEl.innerHTML = addLastQuery ? `<div class="add-hint">Nada encontrado para “${escapeHtml(addLastQuery)}”.</div>` : '';
     return;
   }
 
@@ -1002,14 +1729,15 @@ function renderAddResults(resultados) {
       <div class="add-result">
         <img src="${escapeHtml(r.capaUrl || '')}" alt="" loading="lazy" />
         <div class="add-result__info">
-          <div class="add-result__name">${escapeHtml(r.nome)}</div>
+          <div class="add-result__name" title="${escapeHtml(r.nome)}">${escapeHtml(r.nome)}</div>
           <div class="add-result__artist">${escapeHtml(r.artista)}</div>
         </div>
-        <button class="btn btn--primary" data-add-track-id="${escapeHtml(r.trackId)}"
+        <button class="btn btn--secondary btn--sm btn--icon" data-add-track-id="${escapeHtml(r.trackId)}"
                 data-add-nome="${escapeHtml(r.nome)}"
                 data-add-artista="${escapeHtml(r.artista)}"
                 data-add-capa="${escapeHtml(r.capaUrl || '')}"
-                data-add-duracao="${escapeHtml(r.duracaoMs || '')}">+ Adicionar</button>
+                data-add-duracao="${escapeHtml(r.duracaoMs || '')}"
+                title="Adicionar na lista" aria-label="Adicionar ${escapeHtml(r.nome)} na lista">${icon('plus')}</button>
       </div>`
     )
     .join('');
@@ -1021,27 +1749,30 @@ addSearchInput.addEventListener('input', () => {
   addLastQuery = q;
 
   if (q.length < 2) {
-    addResultsEl.innerHTML = '';
+    renderAddHint();
     return;
   }
 
+  addResultsEl.innerHTML = '<div class="add-hint">Buscando…</div>';
   addDebounceTimer = setTimeout(async () => {
     const r = await api('GET', `/api/search?q=${encodeURIComponent(q)}`);
     if (addLastQuery !== q) return;
     if (r.ok) renderAddResults(r.data.resultados || []);
-    else addResultsEl.innerHTML = '<div class="empty-row">Erro ao buscar.</div>';
+    else addResultsEl.innerHTML = '<div class="add-hint">Erro ao buscar. Tente de novo.</div>';
   }, 350);
 });
 
 addResultsEl.addEventListener('click', async (e) => {
   const btn = e.target.closest('button[data-add-track-id]');
-  if (!btn) return;
+  if (!btn || btn.disabled) return;
 
   btn.disabled = true;
-  btn.textContent = 'Adicionando…';
+  btn.innerHTML = icon('clock');
+  btn.title = 'Adicionando…';
 
+  const contextId = Number(addContextSelect.value);
   const r = await api('POST', '/api/queue/add', {
-    contextId: Number(addContextSelect.value),
+    contextId,
     trackId: btn.dataset.addTrackId,
     nome: btn.dataset.addNome,
     artista: btn.dataset.addArtista,
@@ -1049,36 +1780,41 @@ addResultsEl.addEventListener('click', async (e) => {
     duracaoMs: Number(btn.dataset.addDuracao) || null,
   });
   if (r.ok) {
-    btn.textContent = 'Adicionada ✓';
+    btn.innerHTML = icon('check');
+    btn.title = 'Adicionada';
+    btn.classList.add('is-done');
+    const ctx = findContext(contextId);
+    if (ctx && ctx.id !== (lastQueue && lastQueue.viewingContextId)) toast(`Adicionada em “${ctx.nome}”.`);
     loadQueue();
   } else {
     toast(r.data.erro || 'Não foi possível adicionar.', 'erro');
     btn.disabled = false;
-    btn.textContent = '+ Adicionar';
+    btn.innerHTML = icon('plus');
+    btn.title = 'Adicionar na lista';
   }
 });
 
 importTextBtn.addEventListener('click', async () => {
-  const contextId = Number(importContextSelect.value);
+  const contextId = Number(addContextSelect.value);
   const text = importTextArea.value.trim();
 
-  if (!contextId) return toast('Selecione um contexto primeiro.', 'erro');
+  if (!contextId) return toast('Escolha a lista em "Adicionar em" primeiro.', 'erro');
   if (!text) return toast('Cole uma lista de músicas primeiro.', 'erro');
 
   const queries = text.split('\n').map((l) => l.trim()).filter(Boolean);
   if (queries.length === 0) return;
   if (queries.length > 200) {
-    return toast('Por favor, limite a 200 músicas por vez.', 'erro');
+    return toast(`São ${queries.length} linhas: importe no máximo 200 por vez.`, 'erro');
   }
 
   importTextBtn.disabled = true;
-  importTextBtn.textContent = 'Buscando e Importando...';
-  importTextStatus.textContent = 'Isso pode levar alguns segundos...';
+  importTextBtn.textContent = `Buscando ${queries.length} ${queries.length === 1 ? 'música' : 'músicas'}…`;
+  importTextStatus.textContent = 'Isso pode levar alguns segundos.';
 
   const r = await api('POST', '/api/spotify/mass-import-text', { contextId, queries });
   if (r.ok) {
     const d = r.data;
-    let msg = `✅ ${d.importedCount} de ${d.total} músicas adicionadas.`;
+    let msg = `${d.importedCount} de ${d.total} músicas adicionadas.`;
     if (d.duplicadas) msg += ` ${d.duplicadas} já estavam na lista.`;
     if (d.naoEncontradas && d.naoEncontradas.length) msg += ` Não encontradas: ${d.naoEncontradas.slice(0, 5).join('; ')}${d.naoEncontradas.length > 5 ? '…' : ''}.`;
     if (d.falhas) msg += ` ${d.falhas} falharam na busca — tente de novo.`;
@@ -1087,10 +1823,10 @@ importTextBtn.addEventListener('click', async () => {
     loadQueue();
   } else {
     importTextStatus.textContent = '';
-    toast(r.data.erro || 'Falha ao importar lista.', 'erro');
+    toast(r.data.erro || 'Falha ao importar a lista.', 'erro');
   }
   importTextBtn.disabled = false;
-  importTextBtn.textContent = 'Importar Lista';
+  importTextBtn.textContent = 'Importar lista';
 });
 
 // ------------------------------------------------------------------- relógio / boot
@@ -1113,8 +1849,17 @@ async function boot() {
   qrImg.src = '/api/qrcode?' + Date.now();
   tickClock();
   readSpotifyParams();
+  renderStatus();
+  renderPlayer();
+  renderAddHint();
 
-  await Promise.all([checkSpotifyStatus(), pollPlayer(), loadQueue()]);
+  // Abre a lista desta aba (se recarregou) ou a da música que está tocando
+  viewingContextId = readSavedView();
+  await Promise.all([checkSpotifyStatus(), pollPlayer()]);
+  if (!viewingContextId && snap && snap.nowPlaying) viewingContextId = snap.nowPlaying.contextId;
+  workspaceEl.dataset.view = viewingContextId ? 'detail' : 'list';
+  booted = true;
+  await loadQueue();
 
   setInterval(tickClock, 10000);
   setInterval(pollPlayer, CFG.POLL_PLAYER_MS);

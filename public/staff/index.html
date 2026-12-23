@@ -3,118 +3,228 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Radio APC</title>
+<meta name="theme-color" content="#0b0c0f" />
+<title>Gymusic · Painel</title>
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@600;700&family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/shared/tokens.css" />
-<link rel="stylesheet" href="/staff/staff.css?v=8" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/shared/tokens.css?v=20" />
+<link rel="stylesheet" href="/staff/staff.css?v=20" />
 </head>
 <body>
 
-  <header class="topbar">
-    <div class="topbar__title">
-      <span class="eq-bars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span>
-      <h1>SOM DA ACADEMIA PLANETA CORPO CLUB+</h1>
+  <!-- Barra do app: marca, conexão, Player Oficial, relógio e conta -->
+  <header class="appbar">
+    <div class="brand">
+      <img class="brand__logo" src="/favicon.png" alt="" width="34" height="34" />
+      <div class="brand__text">
+        <span class="brand__name">Gymusic</span>
+        <span class="brand__sub">Planeta Corpo Club+</span>
+      </div>
     </div>
-    <div class="topbar__clock" id="clock">--:--</div>
+
+    <div class="appbar__right">
+      <div class="conn" id="conn" data-state="checking">
+        <span class="conn__dot" aria-hidden="true"></span>
+        <span id="conn-text">Verificando Spotify…</span>
+      </div>
+
+      <button class="official" id="official-player-btn" role="switch" aria-checked="false"
+              title="Só a tela com o Player Oficial ligado toca o som. As outras telas controlam tudo: trocar música, volume, pausar, excluir.">
+        <span class="switch" aria-hidden="true"><span class="switch__thumb"></span></span>
+        <span class="official__text">
+          <span class="official__title">Player Oficial</span>
+          <span class="official__sub" id="official-sub">desligado nesta tela</span>
+        </span>
+      </button>
+
+      <div class="clock tnum" id="clock" aria-label="Horário">--:--</div>
+
+      <button class="btn btn--ghost btn--icon" id="settings-btn" aria-haspopup="menu" aria-expanded="false" title="Conta do Spotify e página do aluno">
+        <svg class="icon"><use href="/shared/icons.svg#settings"/></svg>
+        <span class="visually-hidden">Configurações</span>
+      </button>
+    </div>
   </header>
 
-  <main class="layout">
-
-    <section class="active-banner" id="active-banner">
-      <span class="active-banner__label">contexto ativo agora</span>
-      <span class="active-banner__name" id="active-context-name">—</span>
-    </section>
-
-    <section class="spotify-bar" id="spotify-bar">
-      <span id="spotify-status">verificando conexão com o Spotify…</span>
-      <a href="/api/spotify/login" id="spotify-connect-btn" class="btn btn--primary" hidden>Conectar Spotify</a>
-      <a href="/api/spotify/logout" id="spotify-disconnect-btn" class="btn btn--ghost" hidden>Desconectar</a>
-      <button id="official-player-btn" class="btn btn--ghost official-btn" aria-pressed="false" title="Só a tela com o Player Oficial ligado toca o som. As outras telas controlam: trocar música, volume, pausar, excluir.">Player Oficial: OFF</button>
-      <div class="volume-control" id="volume-control" title="Volume do Player Oficial (vale para todas as telas)">
-        <span class="volume-control__icon" id="volume-icon" aria-hidden="true">🔊</span>
-        <input type="range" id="volume-slider" min="0" max="100" value="80" aria-label="Volume do player" />
-        <span class="volume-control__value" id="volume-value">80%</span>
+  <!-- Player no topo: aparece em QUALQUER tela e para QUALQUER lista aberta -->
+  <section class="player" id="now-playing" data-state="idle" aria-label="Player">
+    <div class="player__track">
+      <div class="player__cover">
+        <img id="now-playing-cover" alt="" hidden />
+        <svg class="icon icon--lg"><use href="/shared/icons.svg#music"/></svg>
       </div>
-    </section>
+      <div class="player__meta">
+        <div class="player__label">
+          <span class="eq" id="now-playing-eq" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+          <span id="now-playing-label">Nada tocando</span>
+        </div>
+        <div class="player__title" id="now-playing-title">Escolha uma lista e toque uma música</div>
+        <div class="player__sub">
+          <span class="player__artist" id="now-playing-artist"></span>
+          <button class="player__source" id="now-playing-source" hidden title="Abrir esta lista"></button>
+        </div>
+      </div>
+    </div>
 
-    <!-- Player no topo: aparece em QUALQUER tela e para QUALQUER lista aberta -->
-    <section class="now-playing" id="now-playing" hidden>
-      <div class="now-playing__current">
-        <img class="now-playing__cover" id="now-playing-cover" alt="Capa" />
-        <div class="now-playing__info">
-          <div class="now-playing__label" id="now-playing-label">Tocando agora</div>
-          <div class="now-playing__title" id="now-playing-title">—</div>
-          <div class="now-playing__artist" id="now-playing-artist">—</div>
-          <div class="now-playing__progress">
-            <div class="now-playing__progress-bar" id="now-playing-progress"></div>
+    <div class="player__center">
+      <div class="player__controls">
+        <button class="btn btn--ghost btn--icon" id="now-playing-delete" data-np-action="delete" title="Excluir esta música da lista (e tocar a próxima)">
+          <svg class="icon"><use href="/shared/icons.svg#trash"/></svg>
+          <span class="visually-hidden">Excluir música</span>
+        </button>
+        <button class="play-btn" id="now-playing-toggle" data-np-action="toggle" title="Pausar">
+          <svg class="icon icon--lg"><use id="now-playing-toggle-icon" href="/shared/icons.svg#pause"/></svg>
+          <span class="visually-hidden">Pausar ou continuar</span>
+        </button>
+        <button class="btn btn--ghost btn--icon" id="now-playing-skip" data-np-action="skip" title="Pular para a próxima">
+          <svg class="icon"><use href="/shared/icons.svg#skip"/></svg>
+          <span class="visually-hidden">Pular</span>
+        </button>
+      </div>
+      <div class="player__progress">
+        <span class="tnum" id="now-playing-time">0:00</span>
+        <div class="progress"><div class="progress__fill" id="now-playing-progress"></div></div>
+        <span class="tnum" id="now-playing-duration">0:00</span>
+      </div>
+    </div>
+
+    <div class="player__side">
+      <div class="up-next" id="up-next">
+        <div class="up-next__label">Próxima</div>
+        <div class="up-next__row">
+          <img class="up-next__cover" id="now-playing-next-cover" alt="" hidden />
+          <div class="up-next__info">
+            <div class="up-next__title" id="now-playing-next-title">—</div>
+            <div class="up-next__artist" id="now-playing-next-artist"></div>
           </div>
-          <div class="now-playing__time">
-            <span id="now-playing-time">0:00</span> / <span id="now-playing-duration">0:00</span>
-          </div>
-        </div>
-        <div class="now-playing__controls">
-          <button class="btn btn--primary" id="now-playing-toggle" data-np-action="toggle" title="Pausar / continuar">⏸</button>
-          <button class="btn btn--ghost" id="now-playing-skip" data-np-action="skip" title="Pular para a próxima música">⏭</button>
-          <button class="btn btn--danger now-playing__delete" id="now-playing-delete" data-np-action="delete" title="Excluir esta música da lista (e tocar a próxima)">✕</button>
+          <button class="btn btn--ghost btn--icon btn--sm" id="now-playing-next-delete" data-np-action="delete-next" title="Excluir a próxima música da lista" hidden>
+            <svg class="icon icon--sm"><use href="/shared/icons.svg#x"/></svg>
+            <span class="visually-hidden">Excluir a próxima</span>
+          </button>
         </div>
       </div>
-      <div class="now-playing__next">
-        <div class="now-playing__label">Próxima</div>
-        <div class="now-playing__next-row">
-          <img class="now-playing__next-cover" id="now-playing-next-cover" alt="Próxima" />
-          <div class="now-playing__next-info">
-            <div class="now-playing__next-title" id="now-playing-next-title">—</div>
-            <div class="now-playing__next-artist" id="now-playing-next-artist">—</div>
-          </div>
-          <button class="btn btn--danger" id="now-playing-next-delete" data-np-action="delete-next" title="Excluir a próxima música da lista" hidden>✕</button>
-        </div>
+
+      <div class="volume" id="volume-control" title="Volume do Player Oficial (vale para todas as telas)">
+        <button class="btn btn--ghost btn--icon btn--sm" id="volume-mute" title="Silenciar">
+          <svg class="icon"><use id="volume-icon" href="/shared/icons.svg#volume"/></svg>
+          <span class="visually-hidden">Silenciar ou voltar o som</span>
+        </button>
+        <input type="range" id="volume-slider" min="0" max="100" value="80" aria-label="Volume" />
+        <span class="volume__value tnum" id="volume-value">80%</span>
       </div>
+    </div>
+  </section>
+
+  <!-- Aviso de ação necessária (Spotify desconectado, nenhuma tela tocando, erro do player…) -->
+  <div class="alert" id="alert" role="status" hidden>
+    <svg class="icon"><use id="alert-icon" href="/shared/icons.svg#alert"/></svg>
+    <div class="alert__text" id="alert-text"></div>
+    <div class="alert__actions" id="alert-actions"></div>
+  </div>
+
+  <main class="workspace" id="workspace" data-view="list">
+
+    <!-- Biblioteca: todas as listas, agrupadas -->
+    <nav class="library" aria-label="Listas de músicas">
+      <div class="library__head">
+        <h2 class="section-title">Listas <span class="count tnum" id="lib-count"></span></h2>
+        <button class="btn btn--secondary btn--sm" id="add-context-btn">
+          <svg class="icon icon--sm"><use href="/shared/icons.svg#plus"/></svg> Nova lista
+        </button>
+      </div>
+      <label class="search-field library__filter">
+        <svg class="icon icon--sm"><use href="/shared/icons.svg#search"/></svg>
+        <input class="input" id="lib-filter" type="search" placeholder="Filtrar listas" autocomplete="off" />
+      </label>
+      <div class="library__groups" id="library"></div>
+    </nav>
+
+    <!-- Lista aberta -->
+    <section class="detail" id="detail" aria-live="polite">
+      <button class="btn btn--ghost btn--sm detail__back" id="detail-back">
+        <svg class="icon icon--sm"><use href="/shared/icons.svg#chevron-left"/></svg> Todas as listas
+      </button>
+      <header class="detail__head" id="detail-head"></header>
+      <div id="detail-gymusic"></div>
+      <div class="detail__toolbar">
+        <label class="search-field">
+          <svg class="icon icon--sm"><use href="/shared/icons.svg#search"/></svg>
+          <input class="input" id="track-filter" type="search" placeholder="Buscar nesta lista" autocomplete="off" />
+        </label>
+      </div>
+      <div class="tracks" id="tracks"></div>
     </section>
 
-    <section class="strips" id="strips" aria-label="Contextos e filas de sugestão">
-      <!-- preenchido via JS -->
-    </section>
+    <!-- Ferramentas: adicionar músicas e pedidos dos alunos -->
+    <aside class="tools">
+      <section class="panel">
+        <h3 class="panel__title">
+          <svg class="icon icon--sm"><use href="/shared/icons.svg#list-plus"/></svg> Adicionar músicas
+        </h3>
+        <label class="field">
+          <span class="field__label">Adicionar em</span>
+          <select class="select" id="add-context-select"></select>
+        </label>
 
-    <aside class="sidebar">
-      <div class="card">
-        <h2>Adicionar música direto</h2>
-        <p class="muted">Pra montar a playlist base de cada contexto, sem passar pela sugestão do aluno.</p>
-        <select id="add-context-select"></select>
-        <input id="add-search-input" type="search" placeholder="Buscar música ou artista…" autocomplete="off" />
-        <div id="add-results" class="add-results"></div>
-      </div>
-
-      <div class="card">
-        <h2>Importação em Massa</h2>
-        <p class="muted">Cole uma lista de músicas (ex: uma por linha do TuneMyMusic) para o sistema buscar e adicionar todas automaticamente.</p>
-        <select id="import-context-select"></select>
-        <textarea id="import-text-area" placeholder="Ex:&#10;Anitta - Envolver&#10;Coldplay - Yellow" rows="4" style="width:100%; margin-top:8px; border-radius:6px; border:1px solid var(--paper-dim); padding:8px; font-family:var(--font-body); font-size:13px;"></textarea>
-        <button id="import-text-btn" class="btn btn--primary" style="margin-top: 8px; width: 100%">Importar Lista</button>
-        <p id="import-text-status" class="muted" style="margin-top: 6px; font-size: 12px"></p>
-      </div>
-
-      <div class="card">
-        <h2>Convide os alunos</h2>
-        <p class="muted">Imprima ou exiba este QR code num totem perto da recepção. Ele leva direto pra tela de sugestão — o sistema já sabe sozinho qual contexto está ativo.</p>
-        <div class="qr-box">
-          <img id="qr-img" alt="QR code para sugestão de música" />
+        <div class="tabs" role="tablist">
+          <button class="tabs__tab" role="tab" aria-selected="true" data-tab="search" id="tab-search">Buscar</button>
+          <button class="tabs__tab" role="tab" aria-selected="false" data-tab="import" id="tab-import">Colar uma lista</button>
         </div>
-        <a id="qr-link" href="/sugerir" target="_blank" class="muted small">abrir página de sugestão →</a>
-      </div>
 
-      <div class="card card--settings">
-        <h2>Listas e Categorias</h2>
-        <p class="muted">Gerencie suas listas de músicas. A lista "Pedidos de Alunos" recebe sugestões do QR Code e é fixa.</p>
-        <div id="context-editor" style="margin-top:12px; display:flex; flex-direction:column; gap:8px;"></div>
-        <button id="add-context-btn" class="btn btn--ghost" style="margin-top:12px; width:100%">+ Novo Contexto</button>
-      </div>
+        <div class="tabpanel" data-tabpanel="search" role="tabpanel" aria-labelledby="tab-search">
+          <label class="search-field">
+            <svg class="icon icon--sm"><use href="/shared/icons.svg#search"/></svg>
+            <input class="input" id="add-search-input" type="search" placeholder="Música ou artista" autocomplete="off" />
+          </label>
+          <div id="add-results" class="add-results"></div>
+        </div>
+
+        <div class="tabpanel" data-tabpanel="import" role="tabpanel" aria-labelledby="tab-import" hidden>
+          <textarea class="textarea" id="import-text-area" rows="6" placeholder="Uma música por linha, por exemplo:&#10;Dua Lipa - Levitating&#10;Coldplay - Yellow"></textarea>
+          <p class="hint">Cole a lista (do TuneMyMusic, de uma planilha…). Até 200 músicas por vez; o sistema busca e adiciona todas.</p>
+          <button id="import-text-btn" class="btn btn--primary btn--block">Importar lista</button>
+          <p id="import-text-status" class="import-status" role="status"></p>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h3 class="panel__title">
+          <svg class="icon icon--sm"><use href="/shared/icons.svg#qr"/></svg> Pedidos dos alunos
+        </h3>
+        <p class="hint">Os alunos leem o QR code no celular, buscam e sugerem. As sugestões entram na lista <strong>Pedidos de Alunos</strong>.</p>
+        <div class="qr-box"><img id="qr-img" alt="QR code da página de sugestão" width="168" height="168" /></div>
+        <div class="panel__row">
+          <a class="btn btn--secondary btn--sm" href="/sugerir" target="_blank" rel="noopener">
+            <svg class="icon icon--sm"><use href="/shared/icons.svg#external"/></svg> Abrir página
+          </a>
+          <a class="btn btn--secondary btn--sm" href="/api/qrcode" download="qrcode-gymusic.svg">
+            <svg class="icon icon--sm"><use href="/shared/icons.svg#download"/></svg> Baixar QR
+          </a>
+        </div>
+      </section>
     </aside>
 
   </main>
 
-  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <!-- Menu flutuante (opções de uma lista, configurações) -->
+  <div class="menu" id="menu" role="menu" hidden></div>
+
+  <!-- Diálogo (confirmação, nome da lista) -->
+  <div class="modal" id="modal" hidden>
+    <div class="modal__backdrop" data-modal-cancel></div>
+    <div class="modal__box" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h2 class="modal__title" id="modal-title"></h2>
+      <div class="modal__body" id="modal-body"></div>
+      <div class="modal__actions">
+        <button class="btn btn--secondary" data-modal-cancel id="modal-cancel">Cancelar</button>
+        <button class="btn btn--primary" id="modal-confirm">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
 
   <script>
     // O SDK do Spotify chama esta função quando termina de carregar. Ela precisa existir ANTES do
@@ -125,6 +235,6 @@
     };
   </script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
-  <script src="/staff/staff.js?v=13"></script>
+  <script src="/staff/staff.js?v=20"></script>
 </body>
 </html>
