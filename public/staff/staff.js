@@ -244,12 +244,20 @@ const curatingContexts = new Set(); // playlists Gymusic com "Atualizar pelo per
 const clearingContexts = new Set(); // listas cujo "Excluir todas" está em andamento
 
 function contextKind(ctx) {
+  if (ctx.sexta_periodo) return 'sexta';
   if (ctx.gymusic_periodo) return 'gymusic';
   if (ctx.nome === NOME_LISTA_PEDIDOS) return 'pedidos';
   return 'lista';
 }
 
-const KIND_ICON = { gymusic: 'sparkles', pedidos: 'users', lista: 'list' };
+const KIND_ICON = { gymusic: 'sparkles', sexta: 'calendar', pedidos: 'users', lista: 'list' };
+// Grupos da biblioteca e do "Adicionar em", nesta ordem (também é a ordem salva ao mover uma lista)
+const KIND_GROUPS = [['gymusic', 'Playlists Gymusic'], ['sexta', 'Playlists de Sexta'], ['pedidos', 'Alunos'], ['lista', 'Minhas listas']];
+
+function isSextaItem(item) {
+  const ctx = item && findContext(Number(item.contextId ?? item.context_id));
+  return Boolean(ctx && ctx.sexta_periodo);
+}
 
 function findContext(id) {
   return lastQueue ? lastQueue.contexts.find((c) => c.id === id) || null : null;
@@ -481,7 +489,7 @@ alertEl.addEventListener('click', (e) => {
 
 function ctxMeta(ctx) {
   const parts = [`${ctx.naFila} na fila`];
-  if (ctx.gymusic_periodo) parts.push(`${ctx.hora_inicio}–${ctx.hora_fim}`);
+  if (ctx.gymusic_periodo || ctx.sexta_periodo) parts.push(`${ctx.hora_inicio}–${ctx.hora_fim}`);
   if (ctx.aleatorio) parts.push('aleatório');
   return parts.join(' · ');
 }
@@ -515,8 +523,7 @@ function renderLibrary(force) {
       </button>`;
   };
 
-  const groups = [['gymusic', 'Playlists Gymusic'], ['pedidos', 'Alunos'], ['lista', 'Minhas listas']];
-  const html = groups
+  const html = KIND_GROUPS
     .map(([kind, title]) => {
       const items = contexts.filter((c) => contextKind(c) === kind);
       return items.length ? `<div class="lib-group"><h3 class="lib-group__title">${title}</h3>${items.map(item).join('')}</div>` : '';
@@ -545,6 +552,8 @@ function renderDetailHead(force) {
   const kind = contextKind(ctx);
   const eyebrow = kind === 'gymusic'
     ? `${icon('sparkles', 'icon--sm')} Playlist automática · ${escapeHtml(ctx.hora_inicio)}–${escapeHtml(ctx.hora_fim)}`
+    : kind === 'sexta'
+      ? `${icon('calendar', 'icon--sm')} Pedidos pelo GymFit · sextas, ${escapeHtml(ctx.hora_inicio)}–${escapeHtml(ctx.hora_fim)}`
     : kind === 'pedidos'
       ? `${icon('qr', 'icon--sm')} Sugestões dos alunos pelo QR code`
       : `${icon('list', 'icon--sm')} Lista`;
@@ -726,6 +735,8 @@ function renderTracks(force) {
   if (!items.length) {
     tracksEl.innerHTML = kind === 'pedidos'
       ? emptyState('qr', 'Nenhum pedido na fila', 'Mostre o QR code aos alunos: as sugestões deles aparecem aqui.')
+      : kind === 'sexta'
+        ? emptyState('calendar', 'Nenhum pedido para este período', 'Os alunos pedem pelo card <strong>Minha Música</strong> do GymFit, e os pedidos tocam na sexta.')
       : emptyState('music', 'Lista vazia', 'Use <strong>Adicionar músicas</strong> para buscar no catálogo ou colar uma lista inteira.');
     return;
   }
@@ -784,8 +795,7 @@ function renderSelects(contexts) {
   if (sig !== selectsSig) {   // recriar as opções fecharia o menu aberto
     selectsSig = sig;
     const previous = addContextSelect.value;
-    const groups = [['gymusic', 'Playlists Gymusic'], ['pedidos', 'Alunos'], ['lista', 'Minhas listas']];
-    addContextSelect.innerHTML = groups
+    addContextSelect.innerHTML = KIND_GROUPS
       .map(([kind, title]) => {
         const opts = contexts.filter((c) => contextKind(c) === kind).map((c) => `<option value="${c.id}">${escapeHtml(c.nome)}</option>`).join('');
         return opts ? `<optgroup label="${title}">${opts}</optgroup>` : '';
@@ -881,10 +891,25 @@ function openList(id) {
   loadQueue();
 }
 
-// Exclui uma música (para sempre) e oferece "Desfazer" por alguns segundos
+const SEXTA_AVISO_EXCLUIR = 'Os pedidos dos alunos saem como <strong>removida pela equipe</strong> e a música não pode mais ser pedida para a Playlist de Sexta.';
+
+// Exclui uma música (para sempre) e oferece "Desfazer" por alguns segundos.
+// Na Playlist de Sexta não dá para desfazer (o pedido do aluno já sai como "removida pela
+// equipe" no servidor), então pede confirmação antes.
 async function excluirMusica(item) {
+  const sexta = isSextaItem(item);
+  if (sexta) {
+    const ok = await confirmDialog({
+      title: 'Excluir este pedido?',
+      html: `<p><strong>${escapeHtml(item.nome)}</strong> sai da lista para sempre. ${SEXTA_AVISO_EXCLUIR}</p>`,
+      confirmLabel: 'Excluir',
+      danger: true,
+    });
+    if (!ok) return { ok: false, cancelado: true };
+  }
   const r = await control('PATCH', `/api/queue/${item.id}`, { status: 'removida' });
-  if (r.ok) {
+  if (r.ok && sexta) toast(`“${item.nome}” foi excluída da lista.`);
+  else if (r.ok) {
     toast(`“${item.nome}” foi excluída da lista.`, 'ok', {
       action: {
         label: 'Desfazer',
@@ -1073,7 +1098,7 @@ async function clearList(ctx) {
   const tocandoAqui = snap && snap.nowPlaying && snap.nowPlaying.contextId === ctx.id;
   const ok = await confirmDialog({
     title: 'Excluir todas as músicas?',
-    html: `<p>Todas as músicas de <strong>${escapeHtml(ctx.nome)}</strong> saem da lista <strong>para sempre</strong>: não voltam no outro dia, e isso não pode ser desfeito.</p>${tocandoAqui ? '<p>A música que está tocando agora é desta lista e vai parar.</p>' : ''}`,
+    html: `<p>Todas as músicas de <strong>${escapeHtml(ctx.nome)}</strong> saem da lista <strong>para sempre</strong>: não voltam no outro dia, e isso não pode ser desfeito.</p>${ctx.sexta_periodo ? `<p>${SEXTA_AVISO_EXCLUIR}</p>` : ''}${tocandoAqui ? '<p>A música que está tocando agora é desta lista e vai parar.</p>' : ''}`,
     confirmLabel: 'Excluir todas',
     danger: true,
   });
@@ -1137,7 +1162,8 @@ async function moveList(id, dir) {
   const j = i + dir;
   if (i < 0 || j < 0 || j >= mine.length) return;
   [mine[i], mine[j]] = [mine[j], mine[i]];
-  const r = await api('POST', '/api/contexts/reorder', { order: [...byKind('gymusic'), ...byKind('pedidos'), ...mine] });
+  const order = KIND_GROUPS.flatMap(([k]) => (k === 'lista' ? mine : byKind(k)));
+  const r = await api('POST', '/api/contexts/reorder', { order });
   if (!r.ok) toast('Não foi possível mudar a ordem.', 'erro');
   await loadQueue();
 }
@@ -1164,6 +1190,7 @@ function openListMenu(anchor, ctx) {
   });
   if (kind === 'lista') items.push({ label: 'Excluir lista', icon: 'x', danger: true, action: () => deleteList(ctx) });
   else if (kind === 'gymusic') items.push({ note: 'Playlist mantida pelo sistema: pode ser renomeada, mas não excluída.' });
+  else if (kind === 'sexta') items.push({ note: 'Recebe os pedidos dos alunos pelo GymFit (card Minha Música): pode ser renomeada, mas não excluída.' });
   else items.push({ note: 'Lista fixa: recebe os pedidos do QR code.' });
   openMenu(anchor, items);
 }
@@ -1319,7 +1346,8 @@ tracksEl.addEventListener('click', async (e) => {
     const id = Number(actionBtn.dataset.id);
     const item = lastQueue.items.find((i) => i.id === id) || { id, nome: 'A música' };
     if (actionBtn.dataset.action === 'removida') {
-      await excluirMusica(item);
+      const r = await excluirMusica(item);
+      if (!r || !r.ok) actionBtn.disabled = false; // cancelou ou falhou: o botão volta a valer
     } else {
       const r = await control('PATCH', `/api/queue/${id}`, { status: actionBtn.dataset.action });
       if (r.ok && actionBtn.dataset.action === 'pendente') toast(`“${item.nome}” voltou para a fila.`);

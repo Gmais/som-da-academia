@@ -384,7 +384,7 @@
 }
 .detail__meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text-2); }
 .detail__meta strong { color: var(--text); font-weight: 600; }
-.detail__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.detail__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1 0 100%; } /* sempre abaixo do título: o botão de tocar não muda de lugar entre listas */
 
 .toggle-chip {
   display: inline-flex;
