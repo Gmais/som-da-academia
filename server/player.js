@@ -11,6 +11,10 @@
  * posição/pausa (para as outras telas mostrarem progresso) e avisa quando a
  * música acaba. Ele NUNCA decide sozinho o que tocar — isso é o que evita o
  * "volta ao começo" causado por várias telas disputando o play.
+ *
+ * player_state.deve_tocar = o que a equipe mandou (tocar/pausar); player_state.paused = o que
+ * o player relata. Se devia tocar e o som caiu (rede, Spotify, aba), a tela oficial percebe e
+ * pede /recover: a MESMA música volta de onde parou. Um relato nunca muda a intenção.
  */
 const { query } = require('./db');
 const { spotifyApi, resolveTrackUri } = require('./spotifyAuth');
@@ -19,7 +23,7 @@ const { ehSexta } = require('./sexta/periodos');
 const sexta = require('./sexta/pedidos');
 
 const OFFLINE_APOS_MS = 45 * 1000; // sem sinal do player oficial há mais que isso = offline
-const RETOMAR_SE_TOCAVA_HA_MS = 2 * 60 * 1000; // troca/recarga do oficial: continua a música se tocava há pouco
+const RETOMAR_SE_TOCAVA_HA_MS = 10 * 60 * 1000; // troca/recarga do oficial: continua a música se tocava há pouco
 const IGNORAR_FIM_NOS_PRIMEIROS_MS = 8 * 1000; // um "acabou" logo após iniciar é estado velho do SDK
 const MAX_PULOS_POR_AVANCO = 6; // músicas sem versão no Spotify que pulamos de uma vez
 
@@ -217,7 +221,9 @@ async function getView() {
     ownerId: state.owner_id || null,
     deviceReady: Boolean(state.device_id),
     online,
-    paused: current ? Boolean(state.paused) || !online : true,
+    paused: current ? !state.deve_tocar || !online : true, // o que foi mandado (botão tocar/pausar)
+    semSom: Boolean(current && online && state.deve_tocar && state.paused), // devia tocar, mas o som caiu
+    deveTocar: Boolean(current && state.deve_tocar),
     positionMs: current ? currentPositionMs(state, current, now) : 0,
     durationMs: current ? num(state.duration_ms) || num(current.duracao_ms) : 0,
     volume: num(state.volume),
@@ -250,7 +256,7 @@ async function releaseOfficial(clientId) {
   const now = Date.now();
   const pos = current ? currentPositionMs(state, current, now) : 0;
   await query(
-    `UPDATE player_state SET owner_id = NULL, device_id = NULL, paused = TRUE,
+    `UPDATE player_state SET owner_id = NULL, device_id = NULL, paused = TRUE, deve_tocar = FALSE,
        position_ms = $1, reported_em = $2, atualizado_em = $2 WHERE id = 1`,
     [pos, now]
   );
@@ -265,8 +271,9 @@ async function isOfficial(clientId) {
 /**
  * A tela oficial avisa o device_id do player dela. Se a música estava tocando há
  * pouco (troca de tela oficial ou recarga da página), continua de onde parou.
+ * `continuar`: a mesma página reconectou o player depois de uma queda; continua sempre.
  */
-async function registerDevice(clientId, deviceId) {
+async function registerDevice(clientId, deviceId, { continuar = false } = {}) {
   const before = await getState();
   if (before.owner_id !== clientId) throw new PlayerError(403, 'Esta tela não é o Player Oficial.', 'nao_oficial');
   const now = Date.now();
@@ -278,7 +285,7 @@ async function registerDevice(clientId, deviceId) {
   }
 
   const tocavaHaPouco =
-    Boolean(current) && !before.paused && now - num(before.reported_em) < RETOMAR_SE_TOCAVA_HA_MS;
+    Boolean(current) && before.deve_tocar && (continuar || now - num(before.reported_em) < RETOMAR_SE_TOCAVA_HA_MS);
   const posicao = current ? currentPositionMs({ ...before, last_seen_em: now }, current, now) : 0;
 
   await query(
@@ -292,8 +299,11 @@ async function registerDevice(clientId, deviceId) {
       return { ok: true, retomou: true };
     } catch (err) {
       if (!(err instanceof PlayerError)) throw err;
-      // não conseguiu retomar: fica pausado, a tela mostra o botão de continuar
+      // não conseguiu agora: deve_tocar continua ligado e a tela oficial insiste (/recover)
     }
+  } else if (before.deve_tocar) {
+    // parado há muito tempo (ex.: PC ligado no dia seguinte): não sai tocando sozinho
+    await query('UPDATE player_state SET deve_tocar = FALSE WHERE id = 1');
   }
   return { ok: true, retomou: false };
 }
@@ -330,12 +340,24 @@ function requireDevice(state) {
   }
 }
 
+const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+const motivoSpotify = (res) => (res.data && res.data.error && res.data.error.reason) || null;
+
 function spotifyFailure(res, acao) {
   if (res.status === 404) {
     return new PlayerError(409, 'O Player Oficial está offline (a tela foi fechada ou recarregada). Abra a tela oficial e aguarde o player ficar pronto.', 'offline');
   }
   if (res.status === 401) return new PlayerError(409, 'A conexão com o Spotify expirou. Reconecte o Spotify.', 'auth');
-  if (res.status === 403) return new PlayerError(403, 'O Spotify recusou o comando (a conta conectada precisa ser Premium).', 'proibido');
+  if (res.status === 403) {
+    const premium = motivoSpotify(res) === 'PREMIUM_REQUIRED';
+    return new PlayerError(
+      403,
+      premium
+        ? 'O Spotify recusou o comando: a conta conectada precisa ser Premium.'
+        : 'O Spotify recusou o comando neste momento. Tente de novo em instantes.',
+      premium ? 'premium' : 'proibido'
+    );
+  }
   if (res.status === 429) {
     return new PlayerError(429, `O Spotify pediu um tempo${res.retryAfter ? ` (${res.retryAfter}s)` : ''}. Tente de novo em instantes.`, 'limite');
   }
@@ -345,13 +367,39 @@ function spotifyFailure(res, acao) {
 
 async function spotifyCommand(method, path, args, acao) {
   let res = await spotifyApi(method, path, args);
-  if (!res.ok && res.status >= 500) {
-    // o Spotify às vezes devolve 5xx logo após uma troca de faixa; uma segunda tentativa resolve
-    await new Promise((r) => setTimeout(r, 600));
-    res = await spotifyApi(method, path, args);
+  if (!res.ok) {
+    registrarRecusa(res, acao, 1);
+    if (res.status >= 500 || (res.status === 429 && (res.retryAfter || 1) <= 2)) {
+      // o Spotify às vezes devolve 5xx logo após uma troca de faixa; uma segunda tentativa resolve
+      await espera(res.status === 429 ? (res.retryAfter || 1) * 1000 : 600);
+      res = await spotifyApi(method, path, args);
+      if (!res.ok) registrarRecusa(res, acao, 2);
+    }
   }
   if (!res.ok) throw spotifyFailure(res, acao);
   return res;
+}
+
+// Toda recusa do Spotify fica no log da Vercel: sem isso não há como saber por que o som parou
+function registrarRecusa(res, acao, tentativa) {
+  console.error(`[player] Spotify recusou "${acao}" (tentativa ${tentativa}): ${res.status} ${motivoSpotify(res) || ''} ${String(res.text || '').slice(0, 300)}`);
+}
+
+/**
+ * Manda tocar `uri` no device oficial. O Spotify recusa (403/404) quando o device deixou de ser o
+ * "ativo" da conta, mesmo com a tela aberta; nesse caso reativa o device e manda de novo.
+ */
+async function tocarNoDevice(deviceId, body) {
+  const args = { query: { device_id: deviceId }, body };
+  try {
+    return await spotifyCommand('PUT', '/me/player/play', args, 'tocar');
+  } catch (err) {
+    if (!(err instanceof PlayerError) || !['proibido', 'offline'].includes(err.code)) throw err;
+    const ativou = await spotifyApi('PUT', '/me/player', { body: { device_ids: [deviceId], play: false } });
+    if (!ativou.ok) registrarRecusa(ativou, 'ativar device', 1);
+    await espera(500);
+    return spotifyCommand('PUT', '/me/player/play', args, 'tocar');
+  }
 }
 
 async function wrapNotConnected(fn) {
@@ -384,7 +432,7 @@ async function markPlaying(item, { positionMs = 0 } = {}) {
   ]);
   await query("UPDATE queue_items SET status = 'tocando', atualizado_em = $1 WHERE id = $2", [now, item.id]);
   await query(
-    'UPDATE player_state SET paused = FALSE, position_ms = $1, duration_ms = $2, reported_em = $3, next_item_id = NULL WHERE id = 1',
+    'UPDATE player_state SET paused = FALSE, deve_tocar = TRUE, position_ms = $1, duration_ms = $2, reported_em = $3, next_item_id = NULL WHERE id = 1',
     [positionMs, num(item.duracao_ms), now]
   );
   // Playlist de Sexta: começou a tocar numa sexta = o pedido do aluno saiu da fila (libera a vaga).
@@ -413,15 +461,7 @@ async function startItem(item, { positionMs = 0 } = {}) {
   }
 
   await wrapNotConnected(() =>
-    spotifyCommand(
-      'PUT',
-      '/me/player/play',
-      {
-        query: { device_id: state.device_id },
-        body: positionMs > 0 ? { uris: [uri], position_ms: Math.round(positionMs) } : { uris: [uri] },
-      },
-      'tocar'
-    )
+    tocarNoDevice(state.device_id, positionMs > 0 ? { uris: [uri], position_ms: Math.round(positionMs) } : { uris: [uri] })
   );
 
   await markPlaying(item, { positionMs });
@@ -457,7 +497,7 @@ async function finishPlayback(current) {
   const state = await getState();
   await pauseDevice(state);
   await query(
-    'UPDATE player_state SET paused = TRUE, position_ms = 0, duration_ms = 0, reported_em = $1, next_item_id = NULL WHERE id = 1',
+    'UPDATE player_state SET paused = TRUE, deve_tocar = FALSE, position_ms = 0, duration_ms = 0, reported_em = $1, next_item_id = NULL WHERE id = 1',
     [Date.now()]
   );
 }
@@ -470,11 +510,15 @@ async function finishPlayback(current) {
 async function playNextAfter(current, { revertTo = null } = {}) {
   const puladas = [];
   const exclude = [current.id];
+  let recusadas = 0;
   try {
     const contextId = await contextoDaVez(current.context_id);
     for (let i = 0; i < MAX_PULOS_POR_AVANCO; i++) {
       const next = await pickNextItem(contextId, { exclude });
-      if (!next) break;
+      if (!next) {
+        if (recusadas) throw new PlayerError(502, 'O Spotify recusou a próxima música. Tentando de novo.', 'spotify');
+        break;
+      }
       try {
         await startItem(next);
         return { ok: true, tocando: itemView(next), puladas };
@@ -483,6 +527,13 @@ async function playNextAfter(current, { revertTo = null } = {}) {
           if (await ehListaSexta(next.context_id)) await sexta.semVersao(next.id); // sai da lista; o aluno vê "indisponível"
           else await query("UPDATE queue_items SET status = 'tocada', atualizado_em = $1 WHERE id = $2", [Date.now(), next.id]);
           puladas.push(next.nome);
+          exclude.push(next.id);
+          continue;
+        }
+        // Recusa que pode ser só desta faixa (o device já foi reativado): tenta uma outra antes de desistir.
+        // A recusada continua na fila.
+        if (err instanceof PlayerError && ['proibido', 'spotify'].includes(err.code) && recusadas === 0) {
+          recusadas += 1;
           exclude.push(next.id);
           continue;
         }
@@ -527,10 +578,12 @@ async function skip() {
  * O Player Oficial avisa que a música acabou ou está nos segundos finais (`early`).
  * Avanço antecipado sem próxima música NÃO encerra: a última música toca até o fim.
  */
-async function trackEnded(itemId, { early = false } = {}) {
+async function trackEnded(itemId, { early = false, falhou = false } = {}) {
   const current = await getCurrentItem();
   if (!current || current.id !== Number(itemId)) return { ok: true, ignorado: true };
-  if (Date.now() - num(current.atualizado_em) < IGNORAR_FIM_NOS_PRIMEIROS_MS) return { ok: true, ignorado: true };
+  if (!falhou && Date.now() - num(current.atualizado_em) < IGNORAR_FIM_NOS_PRIMEIROS_MS) return { ok: true, ignorado: true };
+  // Faixa que o Spotify não consegue tocar, sem outra na fila: não encerra, a tela oficial continua tentando
+  if (falhou && !(await pickNextItem(await contextoDaVez(current.context_id)))) return { ok: true, ignorado: true, semProxima: true };
   if (early) {
     const next = await pickNextItem(await contextoDaVez(current.context_id));
     if (!next) return { ok: true, ignorado: true, semProxima: true };
@@ -545,7 +598,35 @@ async function trackEnded(itemId, { early = false } = {}) {
  * (removida, marcada como tocada, devolvida à fila): avança o som.
  */
 async function currentLeft(item) {
-  return playNextAfter(item);
+  try {
+    return await playNextAfter(item);
+  } catch (err) {
+    // A música já saiu e a próxima não entrou agora: deixa a próxima "no ar" para a tela oficial insistir,
+    // senão o painel fica em "Nada tocando" e o som nunca mais volta sozinho.
+    const state = await getState();
+    if (state.owner_id && state.deve_tocar) {
+      const next = await pickNextItem(await contextoDaVez(item.context_id), { exclude: [item.id] });
+      if (next) {
+        await markPlaying(next);
+        await query('UPDATE player_state SET paused = TRUE WHERE id = 1');
+      }
+    }
+    throw err;
+  }
+}
+
+/**
+ * O Player Oficial percebeu que devia estar tocando e não está: toca a MESMA música de onde parou.
+ * Não faz nada se, nesse meio-tempo, alguém pausou ou trocou de música.
+ */
+async function recover(itemId, { positionMs = 0 } = {}) {
+  const state = await getState();
+  const current = await getCurrentItem();
+  if (!current || current.id !== Number(itemId) || !state.deve_tocar) return { ok: true, ignorado: true };
+  const pos = Number.isFinite(positionMs) ? Math.max(0, positionMs) : 0;
+  console.error(`[player] som caiu em "${current.nome}" aos ${Math.round(pos / 1000)}s; religando.`);
+  await startItem(current, { positionMs: pos });
+  return { ok: true, retomou: true };
 }
 
 async function pause() {
@@ -553,9 +634,16 @@ async function pause() {
   requireDevice(state);
   const current = await getCurrentItem();
   const pos = current ? currentPositionMs(state, current) : 0;
-  await wrapNotConnected(() =>
-    spotifyCommand('PUT', '/me/player/pause', { query: { device_id: state.device_id } }, 'pausar')
-  );
+  // A intenção vem antes do comando: senão a tela oficial veria a pausa como queda e religaria o som.
+  await query('UPDATE player_state SET deve_tocar = FALSE WHERE id = 1');
+  try {
+    await wrapNotConnected(() =>
+      spotifyCommand('PUT', '/me/player/pause', { query: { device_id: state.device_id } }, 'pausar')
+    );
+  } catch (err) {
+    // Já parado, device fora do ar ou Spotify instável: a tela oficial lê a intenção e pausa o player dela
+    if (!(err instanceof PlayerError) || !['proibido', 'offline', 'spotify', 'limite'].includes(err.code)) throw err;
+  }
   await query('UPDATE player_state SET paused = TRUE, position_ms = $1, reported_em = $2 WHERE id = 1', [pos, Date.now()]);
 }
 
@@ -566,11 +654,17 @@ async function resume() {
   if (!current) throw new PlayerError(409, 'Não há música para continuar.', 'nada_tocando');
   const pos = currentPositionMs(state, current);
 
+  // O som tinha caído (não foi pausa): "continuar" o player responde OK sem tocar nada; manda a música de novo.
+  if (state.deve_tocar) {
+    await startItem(current, { positionMs: pos });
+    return;
+  }
+
   try {
     await wrapNotConnected(() =>
       spotifyCommand('PUT', '/me/player/play', { query: { device_id: state.device_id } }, 'continuar')
     );
-    await query('UPDATE player_state SET paused = FALSE, position_ms = $1, reported_em = $2 WHERE id = 1', [pos, Date.now()]);
+    await query('UPDATE player_state SET paused = FALSE, deve_tocar = TRUE, position_ms = $1, reported_em = $2 WHERE id = 1', [pos, Date.now()]);
   } catch (err) {
     // O device pode ter perdido a faixa carregada (ex.: tela recarregada): recomeça de onde parou
     if (err instanceof PlayerError && ['spotify', 'offline', 'proibido'].includes(err.code)) {
@@ -610,7 +704,7 @@ async function stopIfPlayingInContext(contextId) {
   const state = await getState();
   await pauseDevice(state);
   await query(
-    'UPDATE player_state SET paused = TRUE, position_ms = 0, duration_ms = 0, reported_em = $1, next_item_id = NULL WHERE id = 1',
+    'UPDATE player_state SET paused = TRUE, deve_tocar = FALSE, position_ms = 0, duration_ms = 0, reported_em = $1, next_item_id = NULL WHERE id = 1',
     [Date.now()]
   );
   return true;
@@ -629,6 +723,7 @@ module.exports = {
   playItem,
   skip,
   trackEnded,
+  recover,
   currentLeft,
   pause,
   resume,

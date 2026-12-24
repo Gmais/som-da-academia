@@ -1,5 +1,7 @@
 const { query } = require('./db');
 
+const SPOTIFY_TIMEOUT_MS = 8000; // sem isso, uma chamada presa segurava o comando (e o som) até o limite da função
+
 const SCOPES = [
   'streaming',
   'user-read-email',
@@ -82,6 +84,7 @@ async function refreshAccessToken(refreshToken) {
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
     }).toString(),
+    signal: AbortSignal.timeout(SPOTIFY_TIMEOUT_MS),
   });
 
   if (!res.ok) {
@@ -99,17 +102,26 @@ async function refreshAccessToken(refreshToken) {
  * playback), renovando automaticamente se estiver perto de expirar.
  * Retorna null se a academia ainda não conectou a conta Spotify.
  */
-async function getValidAccessToken() {
+async function getValidAccessToken({ forcar = false } = {}) {
   const { rows } = await query('SELECT * FROM spotify_auth WHERE id = 1');
   const row = rows[0];
   if (!row || !row.refresh_token) return null;
 
   const fiveMinutes = 5 * 60 * 1000;
-  if (row.access_token && Number(row.expires_at) > Date.now() + fiveMinutes) {
+  if (!forcar && row.access_token && Number(row.expires_at) > Date.now() + fiveMinutes) {
     return row.access_token;
   }
 
-  return refreshAccessToken(row.refresh_token);
+  try {
+    return await refreshAccessToken(row.refresh_token);
+  } catch (err) {
+    // A renovação falhou, mas o token atual ainda vale por alguns minutos: a próxima chamada tenta de novo
+    if (!forcar && row.access_token && Number(row.expires_at) > Date.now() + 10 * 1000) {
+      console.error('[spotify] renovação do token falhou, usando o atual:', err.message);
+      return row.access_token;
+    }
+    throw err;
+  }
 }
 
 async function isConnected() {
@@ -136,6 +148,7 @@ async function getAppAccessToken() {
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: 'grant_type=client_credentials',
+    signal: AbortSignal.timeout(SPOTIFY_TIMEOUT_MS),
   });
   if (!res.ok) {
     const text = await res.text();
@@ -187,7 +200,10 @@ async function searchSpotify(q) {
   url.searchParams.set('q', q);
   url.searchParams.set('type', 'track');
   url.searchParams.set('limit', '10'); // máximo permitido no Development Mode
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(SPOTIFY_TIMEOUT_MS),
+  });
   if (!res.ok) {
     const text = await res.text();
     const err = new Error(`Falha na busca do Spotify: ${res.status} ${text}`);
@@ -210,10 +226,22 @@ async function resolveTrackUri(nome, artista) {
 /**
  * Chamada genérica à Web API do Spotify com o token do usuário conectado.
  * Nunca lança por status HTTP — devolve { ok, status, data, text, retryAfter }
- * para o chamador decidir. Lança só se não houver token.
+ * para o chamador decidir. Falha de rede ou demora vira status 503. Token recusado (401)
+ * é renovado e a chamada repetida uma vez. Lança só se não houver token.
  */
-async function spotifyApi(method, path, { query: qs, body } = {}) {
-  const token = await getValidAccessToken();
+async function spotifyApi(method, path, args = {}) {
+  const res = await chamarSpotify(method, path, args);
+  return res.status === 401 ? chamarSpotify(method, path, args, { forcar: true }) : res;
+}
+
+async function chamarSpotify(method, path, { query: qs, body } = {}, { forcar = false } = {}) {
+  let token;
+  try {
+    token = await getValidAccessToken({ forcar });
+  } catch (err) {
+    console.error('[spotify] sem token válido:', err.message);
+    return { ok: false, status: forcar ? 401 : 503, data: null, text: err.message, retryAfter: null };
+  }
   if (!token) {
     const err = new Error('Spotify não conectado ainda.');
     err.status = 409;
@@ -223,15 +251,22 @@ async function spotifyApi(method, path, { query: qs, body } = {}) {
   for (const [k, v] of Object.entries(qs || {})) {
     if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
   }
-  const res = await fetch(url, {
-    method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
+  let res;
+  let text;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(SPOTIFY_TIMEOUT_MS),
+    });
+    text = await res.text();
+  } catch (err) {
+    return { ok: false, status: 503, data: null, text: `sem resposta do Spotify (${err.message})`, retryAfter: null };
+  }
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { /* corpo não-JSON */ }
   return {

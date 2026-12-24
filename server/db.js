@@ -129,6 +129,15 @@ function ensureSchema() {
           ALTER TABLE queue_items ADD COLUMN IF NOT EXISTS spotify_uri TEXT;
         `);
       }
+      // player_state.deve_tocar: o que a equipe MANDOU (tocar ou pausar). `paused` é só o que o player
+      // relata. Os dois diferentes = o som caiu sozinho e o Player Oficial precisa religar.
+      const { rows: intencaoMigrada } = await pool.query(
+        "SELECT 1 FROM information_schema.columns WHERE table_name = 'player_state' AND column_name = 'deve_tocar'"
+      );
+      if (intencaoMigrada.length === 0) {
+        await pool.query('ALTER TABLE player_state ADD COLUMN IF NOT EXISTS deve_tocar BOOLEAN NOT NULL DEFAULT FALSE');
+        await pool.query('UPDATE player_state SET deve_tocar = NOT paused WHERE id = 1');
+      }
       await pool.query('INSERT INTO player_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING');
 
       // Playlists Gymusic (Manhã/Tarde/Noite, montadas pelo perfil do GymFit), aditivo e idempotente:

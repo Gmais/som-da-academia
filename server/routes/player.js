@@ -66,7 +66,14 @@ router.delete('/official', handle(async (req, res) => {
 router.put('/device', requireOfficial, handle(async (req, res) => {
   const { clientId, deviceId } = req.body;
   if (!deviceId) return res.status(400).json({ erro: 'deviceId é obrigatório.' });
-  res.json(await player.registerDevice(clientId, deviceId));
+  res.json(await player.registerDevice(clientId, deviceId, { continuar: req.body.continuar === true }));
+}));
+
+// O som caiu sem ninguém pausar: toca a mesma música de onde parou
+router.post('/recover', requireOfficial, handle(async (req, res) => {
+  const itemId = parseId(req.body.itemId);
+  if (!itemId) return res.status(400).json({ erro: 'itemId é obrigatório.' });
+  res.json(await player.recover(itemId, { positionMs: Number(req.body.positionMs) || 0 }));
 }));
 
 // Sinal de vida + posição/pausa para as outras telas mostrarem o progresso
@@ -85,7 +92,7 @@ router.post('/report', requireOfficial, handle(async (req, res) => {
 router.post('/ended', requireOfficial, handle(async (req, res) => {
   const itemId = parseId(req.body.itemId);
   if (!itemId) return res.status(400).json({ erro: 'itemId é obrigatório.' });
-  res.json(await player.trackEnded(itemId, { early: req.body.early === true }));
+  res.json(await player.trackEnded(itemId, { early: req.body.early === true, falhou: req.body.falhou === true }));
 }));
 
 // --- Qualquer tela controla o som (o servidor fala com o Spotify) ---

@@ -20,6 +20,12 @@ const CFG = {
   REPORT_MS: 4000,         // o oficial reporta posição/sinal de vida ao servidor
   ANTECIPAR_FIM_MS: 5000,  // passa para a próxima faltando 5s (evita o silêncio entre músicas). 0 = só no fim.
   MIN_DURACAO_ANTECIPAR_MS: 20000,
+  // Vigia do som (tela oficial): devia tocar e não está tocando
+  QUEDA_TOLERANCIA_MS: 4000,    // espera normal de uma troca de faixa; passou disso, é queda
+  TRAVADA_MS: 10000,            // "tocando" com a posição parada (sem internet)
+  FIM_MARGEM_MS: 8000,          // parou a menos disso do fim = a música acabou; antes disso = caiu
+  RELIGAR_ESPERAS_MS: [4000, 6000, 8000, 8000, 10000, 20000, 30000], // entre uma tentativa e outra
+  SEM_DEVICE_MS: 15000,         // player desconectado há mais que isso: cria outro
 };
 
 const NOME_LISTA_PEDIDOS = 'Pedidos de Alunos';
@@ -133,8 +139,11 @@ function toast(msg, tipo = 'ok', opts = {}) {
 // Nunca lança: erro de rede vira { ok:false, status:0 }
 async function api(method, url, body) {
   try {
+    // Sem limite, um pedido preso (Wi-Fi que caiu) travava as consultas e o avanço para sempre
+    const limite = /gymusic|mass-import|\/context\//.test(url) ? 90000 : 20000;
     const res = await fetch(url, {
       method,
+      signal: window.AbortSignal && AbortSignal.timeout ? AbortSignal.timeout(limite) : undefined,
       headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
@@ -272,7 +281,7 @@ function viewingCtx() {
 function snapPositionMs() {
   if (!snap || !snap.nowPlaying) return 0;
   let pos = Number(snap.positionMs) || 0;
-  if (!snap.paused) pos += performance.now() - snap.at;
+  if (!snap.paused && !snap.semSom) pos += performance.now() - snap.at;
   const dur = snap.durationMs || snap.nowPlaying.duracaoMs || 0;
   return dur > 0 ? Math.min(pos, dur) : pos;
 }
@@ -305,6 +314,7 @@ function applyPlayer(data) {
   const curId = data.nowPlaying ? data.nowPlaying.id : null;
   if (curId !== prevId) {
     advancingFor = null;            // música nova: libera um novo "acabou"
+    zerarQueda();
     if (booted) loadQueue();        // os status nas listas mudaram
   }
 
@@ -353,7 +363,7 @@ function renderPlayer() {
   $('now-playing-artist').textContent = np.artista || '—';
   setCover($('now-playing-cover'), np.capaUrl);
 
-  const label = snap.paused ? (snap.online || !snap.ownerId ? 'Pausada' : 'Player Oficial offline') : 'Tocando agora';
+  const label = snap.paused ? (snap.online || !snap.ownerId ? 'Pausada' : 'Player Oficial offline') : snap.semSom ? 'O som caiu, religando…' : 'Tocando agora';
   $('now-playing-label').textContent = label;
   $('now-playing-toggle-icon').setAttribute('href', `${ICONS}#${snap.paused ? 'play' : 'pause'}`);
   $('now-playing-toggle').title = snap.paused ? 'Continuar' : 'Pausar';
@@ -444,6 +454,14 @@ function renderAlert() {
   } else if (isOfficial) {
     if (playerError) {
       a = { kind: 'danger', text: playerError, actions: playerErrorReconnect ? [{ label: 'Reconectar Spotify', href: '/api/spotify/login' }] : [] };
+    } else if (precisaClique) {
+      a = {
+        kind: 'danger',
+        text: '<strong>O navegador bloqueou o som.</strong> Clique em qualquer lugar desta tela para liberar.',
+        actions: [{ label: 'Liberar o som', act: 'liberar-som' }], // o próprio clique (pointerdown) libera
+      };
+    } else if (queda.tentativas > 0) {
+      a = { kind: 'warn', text: '<strong>O som caiu e está sendo religado sozinho.</strong> Se demorar, confira a internet deste computador e se ninguém está usando a conta Spotify da academia em outro aparelho.' };
     } else if (!sdkDeviceId) {
       a = { kind: 'info', icon: 'info', text: 'Carregando o player do Spotify nesta tela…' };
     }
@@ -1498,7 +1516,14 @@ function activatePlayerElement() {
   } catch { /* navegador sem suporte */ }
 }
 // Alguns navegadores só liberam o áudio depois de um clique na própria página
-document.addEventListener('pointerdown', activatePlayerElement, { passive: true });
+document.addEventListener('pointerdown', () => {
+  activatePlayerElement();
+  if (precisaClique) {
+    precisaClique = false;
+    queda.proximaEm = 0; // tenta já
+    renderStatus();
+  }
+}, { passive: true });
 
 function applyOfficialRole() {
   if (isOfficial) {
@@ -1507,7 +1532,10 @@ function applyOfficialRole() {
     maybeStartPlayer();
   } else {
     stopLocalPlayer();
+    zerarQueda();
+    tocouNestaPagina = false;
   }
+  manterTelaAcordada();
   renderStatus();
 }
 
@@ -1517,8 +1545,8 @@ function stopLocalPlayer() {
   }
   spotifyPlayer = null;
   sdkDeviceId = null;
+  semDeviceDesde = null;
   lastSdk = null;
-  prevSdk = null;
   playerError = null;
   playerErrorReconnect = false;
 }
@@ -1531,15 +1559,31 @@ window.__onSdkReady = () => {
 };
 
 let lastSdk = null;    // último estado lido do SDK (normalizado)
-let prevSdk = null;
 let lastReportAt = 0;
 let advancingFor = null;
 let earlyDisabledFor = null;
-const advanceTries = {};
+let advanceAvisado = null; // já mostrou o erro de avanço desta música
 
-// A faixa terminou: parada na posição 0 com ela mesma na lista de "anteriores"
-function isEndedState(s) {
-  return Boolean(s && s.paused && s.position === 0 && s.previousIds.includes(s.currentId));
+// Última vez que o som saiu de verdade: { itemId, uri, pos, dur, em }. É por ela que se sabe se a
+// música ACABOU ou se CAIU: o SDK mostra o mesmo "pausada em 0:00" nos dois casos.
+let bom = null;
+let ultimaPos = null;        // { uri, pos, em }: para perceber "tocando" com a posição travada
+let tocouNestaPagina = false;
+let precisaClique = false;   // o navegador bloqueou o áudio até alguém clicar
+let faixasPerdidas = 0;      // músicas seguidas que não tocaram de jeito nenhum
+let religando = false;
+let semDeviceDesde = null;
+let errosAuth = 0;
+let ultimaReconstrucao = -Infinity;
+const uriAceita = {};        // item -> URI equivalente que o Spotify escolheu tocar no lugar
+
+let queda = { desde: null, pos: 0, tentativas: 0, proximaEm: 0 };
+function zerarQueda() {
+  queda = { desde: null, pos: 0, tentativas: 0, proximaEm: 0 };
+}
+
+function deveTocar() {
+  return Boolean(snap && snap.nowPlaying && snap.deveTocar);
 }
 
 function normalizeSdkState(state) {
@@ -1551,16 +1595,15 @@ function normalizeSdkState(state) {
     paused: state.paused,
     uri: cur.uri,
     linked: cur.linked_from ? cur.linked_from.uri : null,
-    currentId: cur.id,
-    previousIds: (state.track_window.previous_tracks || []).map((t) => t.id),
   };
 }
 
 // O estado do SDK é da música que ele está tocando; só vale se for a que o servidor diz estar no ar
 function sdkMatchesNowPlaying(s) {
   const np = snap && snap.nowPlaying;
-  if (!s || !np || !np.spotifyUri) return false;
-  return s.uri === np.spotifyUri || s.linked === np.spotifyUri;
+  if (!s || !np) return false;
+  if (uriAceita[np.id] === s.uri) return true;
+  return Boolean(np.spotifyUri) && (s.uri === np.spotifyUri || s.linked === np.spotifyUri);
 }
 
 function maybeStartPlayer() {
@@ -1569,8 +1612,14 @@ function maybeStartPlayer() {
   const player = new Spotify.Player({
     name: 'Som da Academia',
     getOAuthToken: async (callback) => {
-      const r = await api('GET', '/api/spotify/token');
-      callback(r.data.accessToken || '');
+      // Entregar um token vazio derruba o player; numa falha passageira, insiste
+      for (let i = 0; i < 8; i++) {
+        const r = await api('GET', '/api/spotify/token');
+        if (r.data.accessToken) { callback(r.data.accessToken); return; }
+        if (r.status === 409) break; // conta desconectada
+        await sleep(2000);
+      }
+      callback('');
     },
     volume: (snap ? snap.volume : 80) / 100,
   });
@@ -1580,6 +1629,7 @@ function maybeStartPlayer() {
   player.addListener('ready', ({ device_id }) => {
     if (!mine()) return;
     sdkDeviceId = device_id;
+    semDeviceDesde = null;
     playerError = null;
     playerErrorReconnect = false;
     registerDevice(device_id);
@@ -1592,9 +1642,21 @@ function maybeStartPlayer() {
   });
   player.addListener('authentication_error', () => {
     if (!mine()) return;
-    playerError = '<strong>Erro de autenticação com o Spotify.</strong> Reconecte a conta da academia.';
-    playerErrorReconnect = true;
+    errosAuth += 1;
+    sdkDeviceId = null; // o vigia cria outro player com um token novo
+    if (errosAuth >= 3) {
+      playerError = '<strong>Erro de autenticação com o Spotify.</strong> Reconecte a conta da academia.';
+      playerErrorReconnect = true;
+    }
     renderStatus();
+  });
+  player.addListener('autoplay_failed', () => {
+    if (!mine()) return;
+    precisaClique = true;
+    renderStatus();
+  });
+  player.addListener('playback_error', ({ message }) => {
+    if (mine()) console.warn('[player] o Spotify não conseguiu tocar a faixa:', message); // o vigia religa
   });
   player.addListener('account_error', () => {
     if (!mine()) return;
@@ -1611,13 +1673,24 @@ function maybeStartPlayer() {
     onSdkState(normalizeSdkState(state));
   });
 
-  player.connect();
+  player.connect(); // se não conectar, o vigia cria outro player
   activatePlayerElement();
+}
+
+// Joga fora o player e cria outro. Ao ficar pronto, registerDevice continua a música de onde parou.
+function reconstruirPlayer() {
+  ultimaReconstrucao = performance.now();
+  const erro = playerError;
+  const reconectar = playerErrorReconnect;
+  stopLocalPlayer();
+  playerError = erro; // segue visível até o novo ficar pronto
+  playerErrorReconnect = reconectar;
+  maybeStartPlayer();
 }
 
 // Avisa o servidor qual é o device desta tela; se a música estava tocando, ele a retoma aqui
 async function registerDevice(deviceId, tentativa = 0) {
-  const r = await api('PUT', '/api/player/device', { clientId, deviceId });
+  const r = await api('PUT', '/api/player/device', { clientId, deviceId, continuar: tocouNestaPagina });
   if (r.status === 403) return; // perdeu o posto de oficial
   if (!r.ok) {
     if (tentativa < 5 && sdkDeviceId === deviceId) {
@@ -1632,30 +1705,160 @@ async function registerDevice(deviceId, tentativa = 0) {
 }
 
 function onSdkState(s) {
-  const before = prevSdk;
-  prevSdk = s;
   lastSdk = s;
   if (!s) return;
-
-  // Fim natural da faixa: estava tocando e parou na posição 0 com a própria faixa em "anteriores"
-  if (before && !before.paused && isEndedState(s) && sdkMatchesNowPlaying(s)) {
-    requestAdvance(snap.nowPlaying.id);
-  }
+  vigiarSom(s);
   if (sdkMatchesNowPlaying(s)) {
-    // pausou/continuou: reflete na hora nesta tela, sem esperar a próxima consulta ao servidor
-    snap.positionMs = s.position;
-    snap.durationMs = s.duration;
-    snap.paused = s.paused;
-    snap.at = performance.now();
+    espelharSdk(s);
     renderPlayer();
     renderRowStates();
   }
   reportToServer(); // pausou, continuou ou trocou de faixa: as outras telas precisam saber já
 }
 
+// Reflete o SDK nesta tela na hora. "Pausada" (botão) é só o que a equipe mandou; o resto é queda.
+function espelharSdk(s) {
+  snap.semSom = deveTocar() && s.paused;
+  if (!snap.semSom) snap.positionMs = s.position;
+  snap.durationMs = s.duration;
+  snap.at = performance.now();
+}
+
+/**
+ * Compara o que devia estar tocando com o que o SDK mostra. Roda a cada segundo e a cada evento.
+ *  - tocando: guarda a posição boa;
+ *  - parou perto do fim: a música acabou, avança;
+ *  - parou antes disso: caiu, religa a MESMA música de onde parou.
+ */
+function vigiarSom(s) {
+  if (!isOfficial || !snap || !snap.nowPlaying) return;
+  const agora = performance.now();
+  const np = snap.nowPlaying;
+
+  // Tocando uma versão equivalente (o Spotify troca a faixa por outra licença): aceita como a mesma.
+  // A faixa da música anterior não conta: essa é uma troca que não aconteceu.
+  const daAnterior = bom && bom.itemId !== np.id && s && bom.uri === s.uri;
+  if (s && !s.paused && !sdkMatchesNowPlaying(s) && !daAnterior && queda.desde !== null
+      && agora - queda.desde >= CFG.QUEDA_TOLERANCIA_MS) {
+    uriAceita[np.id] = s.uri;
+  }
+
+  const certa = sdkMatchesNowPlaying(s);
+  if (certa && !s.paused) {
+    if (!ultimaPos || ultimaPos.uri !== s.uri || ultimaPos.pos !== s.position) {
+      const andou = Boolean(ultimaPos && ultimaPos.uri === s.uri && s.position > ultimaPos.pos);
+      ultimaPos = { uri: s.uri, pos: s.position, em: agora };
+      if (andou) {
+        bom = { itemId: np.id, uri: s.uri, pos: s.position, dur: s.duration, em: agora };
+        const voltou = queda.tentativas > 0 || precisaClique;
+        zerarQueda();
+        tocouNestaPagina = true;
+        precisaClique = false;
+        faixasPerdidas = 0;
+        errosAuth = 0;
+        if (voltou) renderStatus();
+      }
+    }
+    if (agora - ultimaPos.em < CFG.TRAVADA_MS) return;
+  }
+
+  if (!deveTocar()) { queda.desde = null; return; }
+  if (advancingFor === np.id) return; // já está passando para a próxima
+
+  if (queda.desde === null) {
+    queda.desde = agora;
+    // onde o som parou: última posição boa + o tempo desde então (a leitura é a cada segundo;
+    // numa aba em segundo plano pode demorar até 1 min)
+    const mesma = bom && bom.itemId === np.id;
+    const parado = certa && s.paused && s.position > 0 ? s.position : null;
+    const estimada = mesma ? Math.min(bom.dur, bom.pos + (certa && !s.paused ? 0 : Math.min(agora - bom.em, 65000))) : snapPositionMs();
+    queda.pos = parado !== null ? parado : estimada;
+  }
+
+  if (bom && bom.itemId === np.id && bom.dur - queda.pos <= CFG.FIM_MARGEM_MS) {
+    requestAdvance(np.id);
+    return;
+  }
+  if (agora - queda.desde >= CFG.QUEDA_TOLERANCIA_MS && agora >= queda.proximaEm && !precisaClique) religar();
+}
+
+/** Tentativas de trazer o som de volta, da mais leve para a mais pesada. */
+async function religar() {
+  if (religando) return;
+  religando = true;
+  try {
+    const item = snap.nowPlaying;
+    await pollPlayer(true); // alguém pode ter pausado ou trocado de música agora mesmo
+    if (!isOfficial || !deveTocar() || snap.nowPlaying.id !== item.id || queda.desde === null) return;
+
+    const n = ++queda.tentativas;
+    const esperas = CFG.RELIGAR_ESPERAS_MS;
+    queda.proximaEm = performance.now() + esperas[Math.min(n, esperas.length) - 1];
+    renderStatus();
+
+    if (n === 5 && faixasPerdidas < 2) { // esta faixa não toca de jeito nenhum: passa para a próxima
+      await desistirDaFaixa(item.id);
+      return;
+    }
+    if (n % 3 === 0 || !sdkDeviceId) {   // o problema pode ser a sessão do player, não a música
+      reconstruirPlayer();
+      return;
+    }
+    const r = await api('POST', '/api/player/recover', { clientId, itemId: item.id, positionMs: Math.max(0, Math.round(queda.pos)) });
+    if (!r.ok && r.data.codigo === 'sem_uri') await desistirDaFaixa(item.id);
+  } finally {
+    religando = false;
+  }
+}
+
+async function desistirDaFaixa(itemId) {
+  const r = await api('POST', '/api/player/ended', { clientId, itemId, falhou: true });
+  if (r.ok && !r.data.ignorado) {
+    faixasPerdidas += 1; // depois de 2 seguidas para de pular: o problema não é a música
+    await refreshAll();
+  }
+}
+
+// O player desta tela está sem conexão com o Spotify (not_ready, token recusado, nunca ficou pronto)
+function vigiarDevice() {
+  if (sdkDeviceId) { semDeviceDesde = null; return; }
+  const agora = performance.now();
+  if (semDeviceDesde === null) semDeviceDesde = agora;
+  const intervalo = errosAuth >= 3 ? 60000 : CFG.SEM_DEVICE_MS;
+  if (agora - semDeviceDesde >= CFG.SEM_DEVICE_MS && agora - ultimaReconstrucao >= intervalo) reconstruirPlayer();
+}
+
+// Mandaram pausar e o player continua tocando (o comando do Spotify não chegou)
+let tocandoSemDeverDesde = null;
+async function vigiarPausa(s) {
+  const errado = snap && snap.nowPlaying && !snap.deveTocar && s && !s.paused && sdkMatchesNowPlaying(s);
+  if (!errado) { tocandoSemDeverDesde = null; return; }
+  const agora = performance.now();
+  if (tocandoSemDeverDesde === null) tocandoSemDeverDesde = agora;
+  if (agora - tocandoSemDeverDesde < CFG.QUEDA_TOLERANCIA_MS) return;
+  tocandoSemDeverDesde = null;
+  const fresco = await pollPlayer(true);
+  if (fresco && isOfficial && spotifyPlayer && !deveTocar()) spotifyPlayer.pause();
+}
+
+// Impede o computador do som de apagar a tela e dormir (o que corta a música)
+let wakeLock = null;
+async function manterTelaAcordada() {
+  try {
+    if (isOfficial && !wakeLock && navigator.wakeLock && document.visibilityState === 'visible') {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!isOfficial && wakeLock) {
+      await wakeLock.release();
+    }
+  } catch { /* navegador sem suporte ou economia de bateria */ }
+}
+document.addEventListener('visibilitychange', manterTelaAcordada);
+window.addEventListener('online', () => { queda.proximaEm = 0; }); // a internet voltou: tenta já
+
 // early = true: faltam poucos segundos (avanço antecipado). Se não houver próxima, a música toca até o fim.
 async function requestAdvance(itemId, early = false) {
-  if (advancingFor === itemId || (advanceTries[itemId] || 0) >= 3) return;
+  if (advancingFor === itemId) return;
   if (early && earlyDisabledFor === itemId) return;
   advancingFor = itemId;
   const r = await api('POST', '/api/player/ended', { clientId, itemId, early });
@@ -1671,8 +1874,9 @@ async function requestAdvance(itemId, early = false) {
     }
     await refreshAll();
   } else {
-    advanceTries[itemId] = (advanceTries[itemId] || 0) + 1;
-    toast(r.data.erro || 'Não foi possível passar para a próxima música.', 'erro');
+    // Nunca desiste: antes, 3 recusas seguidas deixavam a academia em silêncio até alguém recarregar
+    if (advanceAvisado !== itemId) toast(r.data.erro || 'Não foi possível passar para a próxima música.', 'erro');
+    advanceAvisado = itemId;
     setTimeout(() => { if (advancingFor === itemId) advancingFor = null; }, 4000);
   }
 }
@@ -1682,37 +1886,67 @@ async function reportToServer() {
   lastReportAt = performance.now();
   const body = { clientId, deviceId: sdkDeviceId || undefined };
   if (lastSdk && sdkMatchesNowPlaying(lastSdk)) {
-    body.positionMs = lastSdk.position;
+    // Numa queda o SDK diz 0:00; o servidor precisa guardar onde a música parou
+    const caiu = deveTocar() && lastSdk.paused;
+    body.positionMs = caiu && queda.desde !== null ? Math.round(queda.pos) : lastSdk.position;
     body.durationMs = lastSdk.duration;
     body.paused = lastSdk.paused;
+  } else if (deveTocar() && queda.tentativas > 0) {
+    body.positionMs = Math.round(queda.pos);
+    body.durationMs = snap.durationMs || 0;
+    body.paused = true;
   }
   const r = await api('POST', '/api/player/report', body);
   if (r.status === 403) pollPlayer(); // perdeu o posto de oficial
 }
 
 async function officialTick() {
-  if (!isOfficial || !spotifyPlayer) return;
-  let raw;
-  try { raw = await spotifyPlayer.getCurrentState(); } catch { return; }
+  if (!isOfficial) return;
+  if (!spotifyPlayer) { maybeStartPlayer(); return; }
+  const player = spotifyPlayer;
+  let raw = null;
+  // Sem conexão, o SDK pode nunca responder: 2 s sem resposta = sem estado
+  try { raw = await Promise.race([player.getCurrentState(), sleep(2000).then(() => null)]); } catch { /* sem estado */ }
+  if (spotifyPlayer !== player) return;
   const s = normalizeSdkState(raw);
   lastSdk = s;
 
-  if (s && sdkMatchesNowPlaying(s)) {
-    // progresso exato nesta tela
-    snap.positionMs = s.position;
-    snap.durationMs = s.duration;
-    snap.paused = s.paused;
-    snap.at = performance.now();
+  vigiarSom(s);
+  vigiarPausa(s);
+  vigiarDevice();
 
+  if (s && sdkMatchesNowPlaying(s)) {
+    espelharSdk(s); // progresso exato nesta tela
     const restante = s.duration - s.position;
-    if (isEndedState(s)) {
-      requestAdvance(snap.nowPlaying.id); // rede de segurança: o evento de fim do SDK não é garantido
-    } else if (CFG.ANTECIPAR_FIM_MS > 0 && !s.paused && s.duration >= CFG.MIN_DURACAO_ANTECIPAR_MS && restante <= CFG.ANTECIPAR_FIM_MS) {
+    if (deveTocar() && CFG.ANTECIPAR_FIM_MS > 0 && !s.paused && s.duration >= CFG.MIN_DURACAO_ANTECIPAR_MS && restante <= CFG.ANTECIPAR_FIM_MS) {
       requestAdvance(snap.nowPlaying.id, true);
     }
   }
 
   if (performance.now() - lastReportAt >= CFG.REPORT_MS) reportToServer();
+}
+
+// O navegador atrasa os relógios de uma aba em segundo plano e sem som para 1 vez por minuto, justo
+// quando o som caiu. Um relógio num Worker não sofre isso.
+function relogio(fn, ms) {
+  try {
+    const url = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${ms})`], { type: 'text/javascript' }));
+    const w = new Worker(url);
+    let plano = null;
+    w.onmessage = fn;
+    w.onerror = () => { if (!plano) plano = setInterval(fn, ms); };
+  } catch {
+    setInterval(fn, ms);
+  }
+}
+
+// O script do SDK não carregou (internet instável ao abrir a página): tenta de novo
+function garantirSdk() {
+  if (sdkReady || !isOfficial) return;
+  const el = document.createElement('script');
+  el.src = 'https://sdk.scdn.co/spotify-player.js';
+  el.onerror = () => el.remove();
+  document.body.appendChild(el);
 }
 
 // ------------------------------------------------------------- Spotify (conta)
@@ -1893,10 +2127,11 @@ async function boot() {
   setInterval(pollPlayer, CFG.POLL_PLAYER_MS);
   setInterval(loadQueue, CFG.POLL_QUEUE_MS);
   setInterval(checkSpotifyStatus, CFG.POLL_SPOTIFY_MS);
-  setInterval(() => {
+  relogio(() => {
     updateProgressUi();
     officialTick();
   }, CFG.TICK_MS);
+  setInterval(garantirSdk, 30000);
 }
 
 boot();
