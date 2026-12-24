@@ -619,12 +619,14 @@ async function currentLeft(item) {
  * O Player Oficial percebeu que devia estar tocando e não está: toca a MESMA música de onde parou.
  * Não faz nada se, nesse meio-tempo, alguém pausou ou trocou de música.
  */
-async function recover(itemId, { positionMs = 0 } = {}) {
+async function recover(itemId, { positionMs = 0, acao = 'recarregar', diag = null } = {}) {
   const state = await getState();
   const current = await getCurrentItem();
   if (!current || current.id !== Number(itemId) || !state.deve_tocar) return { ok: true, ignorado: true };
   const pos = Number.isFinite(positionMs) ? Math.max(0, positionMs) : 0;
-  console.error(`[player] som caiu em "${current.nome}" aos ${Math.round(pos / 1000)}s; religando.`);
+  console.error(`[player] som caiu em "${current.nome}" aos ${Math.round(pos / 1000)}s; ação: ${acao}; ${JSON.stringify(diag || {}).slice(0, 500)}`);
+  // 'continuar' e 'reconstruir' a própria tela oficial faz; aqui só fica o registro do motivo
+  if (acao !== 'recarregar') return { ok: true, registrado: true };
   await startItem(current, { positionMs: pos });
   return { ok: true, retomou: true };
 }

@@ -73,7 +73,11 @@ router.put('/device', requireOfficial, handle(async (req, res) => {
 router.post('/recover', requireOfficial, handle(async (req, res) => {
   const itemId = parseId(req.body.itemId);
   if (!itemId) return res.status(400).json({ erro: 'itemId é obrigatório.' });
-  res.json(await player.recover(itemId, { positionMs: Number(req.body.positionMs) || 0 }));
+  res.json(await player.recover(itemId, {
+    positionMs: Number(req.body.positionMs) || 0,
+    acao: ['continuar', 'reconstruir'].includes(req.body.acao) ? req.body.acao : 'recarregar',
+    diag: req.body.diag && typeof req.body.diag === 'object' ? req.body.diag : null,
+  }));
 }));
 
 // Sinal de vida + posição/pausa para as outras telas mostrarem o progresso

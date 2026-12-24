@@ -22,7 +22,9 @@ const CFG = {
   MIN_DURACAO_ANTECIPAR_MS: 20000,
   // Vigia do som (tela oficial): devia tocar e não está tocando
   QUEDA_TOLERANCIA_MS: 4000,    // espera normal de uma troca de faixa; passou disso, é queda
-  TRAVADA_MS: 10000,            // "tocando" com a posição parada (sem internet)
+  TRAVADA_MS: 15000,            // "tocando" com a posição parada (sem internet)
+  CARREGANDO_MS: 20000,         // o SDK está baixando a música: mandar de novo jogaria fora o que já baixou
+  SOM_FIRME_MS: 20000,          // só depois disto tocando direto a queda é dada como resolvida
   FIM_MARGEM_MS: 8000,          // parou a menos disso do fim = a música acabou; antes disso = caiu
   RELIGAR_ESPERAS_MS: [4000, 6000, 8000, 8000, 10000, 20000, 30000], // entre uma tentativa e outra
   SEM_DEVICE_MS: 15000,         // player desconectado há mais que isso: cria outro
@@ -1577,10 +1579,11 @@ let errosAuth = 0;
 let ultimaReconstrucao = -Infinity;
 const uriAceita = {};        // item -> URI equivalente que o Spotify escolheu tocar no lugar
 
-let queda = { desde: null, pos: 0, tentativas: 0, proximaEm: 0 };
+let queda = { desde: null, pos: 0, tentativas: 0, proximaEm: 0, voltouEm: null };
 function zerarQueda() {
-  queda = { desde: null, pos: 0, tentativas: 0, proximaEm: 0 };
+  queda = { desde: null, pos: 0, tentativas: 0, proximaEm: 0, voltouEm: null };
 }
+let ultimoErroSdk = null;    // último playback_error, para o log
 
 function deveTocar() {
   return Boolean(snap && snap.nowPlaying && snap.deveTocar);
@@ -1593,6 +1596,7 @@ function normalizeSdkState(state) {
     position: state.position,
     duration: state.duration,
     paused: state.paused,
+    loading: Boolean(state.loading),
     uri: cur.uri,
     linked: cur.linked_from ? cur.linked_from.uri : null,
   };
@@ -1656,7 +1660,9 @@ function maybeStartPlayer() {
     renderStatus();
   });
   player.addListener('playback_error', ({ message }) => {
-    if (mine()) console.warn('[player] o Spotify não conseguiu tocar a faixa:', message); // o vigia religa
+    if (!mine()) return;
+    ultimoErroSdk = String(message || '').slice(0, 120); // o vigia religa e manda isto para o log
+    console.warn('[player] o Spotify não conseguiu tocar a faixa:', message);
   });
   player.addListener('account_error', () => {
     if (!mine()) return;
@@ -1751,7 +1757,11 @@ function vigiarSom(s) {
       if (andou) {
         bom = { itemId: np.id, uri: s.uri, pos: s.position, dur: s.duration, em: agora };
         const voltou = queda.tentativas > 0 || precisaClique;
-        zerarQueda();
+        // Voltou: mas se cair de novo em segundos é a MESMA queda, e as tentativas têm de ir se
+        // espaçando. Zerar já aqui fazia o painel recarregar a música a cada 10 s, em loop.
+        queda.desde = null;
+        if (queda.voltouEm === null) queda.voltouEm = agora;
+        if (agora - queda.voltouEm >= CFG.SOM_FIRME_MS) zerarQueda();
         tocouNestaPagina = true;
         precisaClique = false;
         faixasPerdidas = 0;
@@ -1767,6 +1777,7 @@ function vigiarSom(s) {
 
   if (queda.desde === null) {
     queda.desde = agora;
+    queda.voltouEm = null;
     // onde o som parou: última posição boa + o tempo desde então (a leitura é a cada segundo;
     // numa aba em segundo plano pode demorar até 1 min)
     const mesma = bom && bom.itemId === np.id;
@@ -1779,12 +1790,14 @@ function vigiarSom(s) {
     requestAdvance(np.id);
     return;
   }
-  if (agora - queda.desde >= CFG.QUEDA_TOLERANCIA_MS && agora >= queda.proximaEm && !precisaClique) religar();
+  const tolerancia = certa && s.loading ? CFG.CARREGANDO_MS : CFG.QUEDA_TOLERANCIA_MS;
+  if (agora - queda.desde >= tolerancia && agora >= queda.proximaEm && !precisaClique) religar();
 }
 
 /** Tentativas de trazer o som de volta, da mais leve para a mais pesada. */
 async function religar() {
-  if (religando) return;
+  // Player ainda conectando: não conta tentativa nem desiste da música; vigiarDevice cuida dele
+  if (religando || !sdkDeviceId) return;
   religando = true;
   try {
     const item = snap.nowPlaying;
@@ -1796,19 +1809,49 @@ async function religar() {
     queda.proximaEm = performance.now() + esperas[Math.min(n, esperas.length) - 1];
     renderStatus();
 
-    if (n === 5 && faixasPerdidas < 2) { // esta faixa não toca de jeito nenhum: passa para a próxima
+    const s = lastSdk;
+    const tocouAlgo = Boolean(bom && bom.itemId === item.id);
+    if (n === 5 && !tocouAlgo && faixasPerdidas < 2) { // esta faixa nunca tocou: passa para a próxima
       await desistirDaFaixa(item.id);
       return;
     }
-    if (n % 3 === 0 || !sdkDeviceId) {   // o problema pode ser a sessão do player, não a música
+    // 1ª de cada 3: só manda continuar, sem recarregar (aproveita o que já baixou)
+    const soContinuar = n % 3 === 1 && s && s.paused && s.position > 0 && sdkMatchesNowPlaying(s);
+    const reconstruir = !soContinuar && n % 3 === 0; // a sessão do player pode ter morrido
+    const acao = soContinuar ? 'continuar' : reconstruir ? 'reconstruir' : 'recarregar';
+    const corpo = { clientId, itemId: item.id, positionMs: Math.max(0, Math.round(queda.pos)), acao, diag: diagnostico(s, n) };
+    if (soContinuar) {
+      api('POST', '/api/player/recover', corpo); // só para o log
+      await Promise.race([Promise.resolve(spotifyPlayer.resume()).catch(() => {}), sleep(3000)]);
+      return;
+    }
+    if (reconstruir) {
+      api('POST', '/api/player/recover', corpo); // só para o log
       reconstruirPlayer();
       return;
     }
-    const r = await api('POST', '/api/player/recover', { clientId, itemId: item.id, positionMs: Math.max(0, Math.round(queda.pos)) });
+    const r = await api('POST', '/api/player/recover', corpo);
     if (!r.ok && r.data.codigo === 'sem_uri') await desistirDaFaixa(item.id);
   } finally {
     religando = false;
   }
+}
+
+// Retrato da queda para o log do servidor (nada que identifique pessoas)
+function diagnostico(s, tentativa) {
+  const c = navigator.connection || {};
+  const ua = navigator.userAgent;
+  return {
+    tentativa,
+    sdk: s ? { pausado: s.paused, carregando: s.loading, pos: s.position, certa: sdkMatchesNowPlaying(s) } : null,
+    paradoHaMs: Math.round(performance.now() - queda.desde),
+    device: Boolean(sdkDeviceId),
+    erro: ultimoErroSdk,
+    online: navigator.onLine,
+    rede: [c.effectiveType, c.downlink, c.rtt].filter((v) => v !== undefined).join('/'),
+    aba: document.visibilityState,
+    navegador: /Edg\//.test(ua) ? 'edge' : /Firefox\//.test(ua) ? 'firefox' : /OPR\//.test(ua) ? 'opera' : /Chrome\//.test(ua) ? 'chrome' : 'outro',
+  };
 }
 
 async function desistirDaFaixa(itemId) {
